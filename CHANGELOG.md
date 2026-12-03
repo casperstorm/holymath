@@ -1,5 +1,21 @@
 # Holy Math
 
+## 2.2.0
+
+**Your gear's effects now count everywhere.** Trinket effects and weapon enchant procs were only counted in their own tooltips and the Consumables tab. Now your HPS and stat values include them too, on average over your fight.
+
+- **Your trinkets:** Dormant Heart's healing, Serenity Field's spirit, Second Wind's mana and the rest.
+- **Insight on your weapon:** the spirit it gives on average (it's up about a fifth of the fight), with the healing Spiritual Guidance makes of it. Each point of spirit is worth that much more with it.
+- **Revelation on your weapon:** the crit it gives your direct heals on average.
+- **Numbers no longer jump while a buff from your gear is up.** While Insight, Dormant Heart's Eternal Power or a trinket you used is active, the game shows your stats raised. Holy Math now takes that out, as it does a Mender's Potion's healing, since the effect is already counted on average. `/hm check` says when it did. This part isn't checked in game yet: if a number looks off while a buff is up, send `/hm check`.
+- **Your stats say so:** `/hm show` and the Math tab note what your gear adds on average, since they no longer match the character sheet. A value you type on the Math tab still wins.
+
+**Also**
+
+- **Dormant Heart of the Mountain is valued lower, and more honestly.** It counted your Greater Heals as perfectly spaced, one every 15 s, which kept its buff up almost all fight. Now they come when someone needs healing, at random times, so with 4 a minute it's up about 60% of the fight instead of about 95%. Refreshing it on purpose does better than that.
+- **Dormant Heart works for Holy Paladins:** Holy Light procs it, as the game's tooltip says. It counted for nothing on a paladin before.
+- **Regen read right when the game's number is off.** In combat (seen with Second Wind up) the game can report the same regen while casting as out of combat, which made Holy Math think your spirit gave no regen and count it all as MP5. It now notices and works spirit's part out from the game's formula. `/hm check` says when it did.
+
 ## 2.1.0
 
 **Holy Paladins are here.** Log in on a Holy Paladin and Holy Math works the same way it does for priests: your HPS and stat values, item and spell tooltips, the Consumables tab and the Math tab, all with paladin spells and talents.

@@ -194,6 +194,91 @@ function G.PotionHealingBuff()
   return best, which
 end
 
+-- Insight, the weapon enchant (8216): a heal can proc its buff (the game's spell 1299796,
+-- +100% spirit for 10 s). The fight counts it on average when your weapon has it
+-- (Core.lua), so while the buff is up the doubled spirit is taken out of what the
+-- client reads (G.TakeOutInsight), as a Mender's Potion's healing is.
+G.INSIGHT_ENCHANT, G.INSIGHT_BUFF = 8216, 1299796
+G.REVELATION_ENCHANT = 8217   -- its buff (next spell crits) is a spell modifier, not on the character sheet
+
+-- A buff (or a debuff: Mindtap Talisman's Tapped Mind) on you now, by spell id.
+function G.HasAura(spellId)
+  for _, filter in ipairs({ "HELPFUL", "HARMFUL" }) do
+    for i = 1, 60 do
+      local a = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex and safe(C_UnitAuras.GetAuraDataByIndex, "player", i, filter)
+      if type(a) ~= "table" then break end
+      if num(a.spellId) == spellId then return true end
+    end
+  end
+  return false
+end
+
+-- What you wear with use or proc effects (the item data's rows): { { link, it } ... }
+function G.WornWithEffects()
+  local out = {}
+  if not (GetInventoryItemLink and ns.GearItemFx) then return out end
+  for slot = 1, 18 do
+    local link = safe(GetInventoryItemLink, "player", slot)
+    if type(link) == "string" and not (issecretvalue and issecretvalue(link)) then
+      local it = ns.GearItemFx(link)
+      if it then out[#out + 1] = { link = link, it = it } end
+    end
+  end
+  return out
+end
+
+-- A buff from what you wear up now (a trinket's use or proc: it.fx's aura): the fight counts
+-- the effect on average (Core.lua), so what it gives comes out of the stats read, through
+-- E.StatDelta (spirit with what Spiritual Guidance makes of it, intellect with its mana and
+-- crit). Mana ticks (tick) aren't in the client's regen, so they stay. Returns the items' names.
+local FX_STATS = { "healing", "int", "spirit", "crit", "mp5" }
+function G.TakeOutItemBuffs(st, input, worn)
+  local names, seen = {}, {}
+  for _, w in ipairs(worn or G.WornWithEffects()) do
+    for _, f in ipairs(w.it.fx) do
+      if f.aura and not seen[f.aura] and G.HasAura(f.aura) then
+        seen[f.aura] = true
+        local took = false
+        for _, k in ipairs(FX_STATS) do
+          if f[k] and not (k == "mp5" and f.tick) then
+            for sk, v in pairs(E.StatDelta(input, k)) do st[sk] = (st[sk] or 0) - v * f[k] end
+            took = true
+          end
+        end
+        -- only what had something taken out (Second Wind's ticks never are)
+        if took then names[#names + 1] = w.it.name end
+      end
+    end
+  end
+  st.healing = math.max(0, st.healing or 0)
+  return names
+end
+
+-- The enchant on your main-hand weapon (its id from the item link), or nil.
+function G.WeaponEnchant()
+  if not GetInventoryItemLink then return nil end
+  local link = safe(GetInventoryItemLink, "player", 16)
+  if type(link) ~= "string" or (issecretvalue and issecretvalue(link)) then return nil end
+  local id = tonumber(link:match("item:%-?%d+:(%-?%d*)") or "")
+  return id ~= 0 and id or nil
+end
+
+-- Insight's buff out of the stats read while it's up: half your spirit, and what that
+-- half gives (healing and spell damage from Spiritual Guidance, regen). Returns the
+-- spirit taken out.
+function G.TakeOutInsight(st, input)
+  local extra = (st.spirit or 0) / 2
+  local m = E.Multipliers(input)
+  st.spirit = st.spirit - extra
+  st.healing = math.max(0, st.healing - extra * (m.healingPerSpirit or 0))
+  st.healingFromSpirit = st.spirit * (m.healingPerSpirit or 0)
+  st.spelldamage = math.max(0, (st.spelldamage or 0) - extra * (m.spellDamagePerSpirit or 0))
+  local regen = extra * (m.regenPerSpirit or 0)   -- per 5 s, out of the 5-second rule
+  st.oocRegen = math.max(0, (st.oocRegen or 0) - regen)
+  st.combatRegen = math.max(0, (st.combatRegen or 0) - regen * E.CastingRegenShare(input.talents))
+  return extra
+end
+
 local function hasBuff(names, pattern)
   for _, n in ipairs(names) do if n:find(pattern) then return true end end
   return false
@@ -253,13 +338,27 @@ function G.ReadStats(talentRanks)
   st.healingFromSpirit = (st.spirit or 0) * (E.Talents(talentRanks).spiritualGuidance or 0)
   local med = E.CastingRegenShare(talentRanks)
   local spiritRegen = med < 1 and math.max(0, (base - casting) / (1 - med)) or 0   -- per second
+  local formula = 5 * (E.DATA.regen.base + E.DATA.regen.perSpirit * st.spirit)   -- game data, per 5 sec
+  -- The client's while-casting number can come back the same as its out-of-combat one (seen
+  -- in combat, 1 Dec 2026: 388.1 and 388.1 with Meditation 3/3), which would make your spirit
+  -- give no regen and all of it MP5. When the two leave spirit less than half of what the game
+  -- data's formula gives (normally they match within 1%), spirit's part is the formula's and
+  -- MP5 the rest of the out-of-combat number, which holds both.
+  local fallback = med < 1 and formula > 0 and spiritRegen * 5 < 0.5 * formula
+  if fallback then
+    spiritRegen = formula / 5
+    st.mp5 = math.max(0, (base - spiritRegen) * 5)
+  else
+    st.mp5 = math.max(0, (casting - med * spiritRegen) * 5)
+  end
   st.oocRegen = spiritRegen * 5                     -- from spirit, out of the 5-second rule
   st.combatRegen = spiritRegen * 5 * med            -- from spirit, while casting
-  st.mp5 = math.max(0, (casting - med * spiritRegen) * 5)
-  how.regenParts = { base = base, casting = casting, share = med, spiritRegen = spiritRegen }
-  local formula = 5 * (E.DATA.regen.base + E.DATA.regen.perSpirit * st.spirit)   -- game data, per 5 sec
+  how.regenParts = { base = base, casting = casting, share = med, spiritRegen = spiritRegen, fallback = fallback or nil }
   how.regen = string.format("client: %.1f per 5 s out of combat, %.1f while casting -> spirit %.1f (game data formula %.1f, %+.1f%%), MP5 %.1f, %d%% of spirit regen while casting",
     base * 5, casting * 5, st.oocRegen, formula, (st.oocRegen / formula - 1) * 100, st.mp5, med * 100)
+  if fallback then
+    how.regen = how.regen .. ". The client's while-casting number didn't fit (spirit would give no regen), so spirit's regen is the game data's formula"
+  end
   return st, how
 end
 
@@ -278,6 +377,9 @@ function G.BuildInput(db)
     st.potionBuff = potHeal
     how.potionBuff = string.format("%s active: its +%d healing taken out (potions are counted over the fight)", potName, potHeal)
   end
+  -- Insight's buff: noted here, taken out in Core.lua's Rebuild (after the tooltips,
+  -- which have its Spiritual Guidance healing in them)
+  if not st.invalid and G.HasAura(G.INSIGHT_BUFF) then st.insightBuff = true end
   local _, race = UnitRace("player")
   local settings = E.copy(db.settings)
   settings.known = known

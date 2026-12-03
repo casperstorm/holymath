@@ -79,6 +79,22 @@ function Engine.Install(E)
   -- Final stats with your values in them. Regen while casting follows regen from
   -- spirit (as a share of it), unless that share is typed over too. st.orig keeps
   -- what each replaced value was.
+  -- A line for beside your stats when they hold what your items and weapon enchant give on
+  -- average over the fight (Core.lua's st.wornAdded), which the game's numbers leave out.
+  function E.WornNote(S)
+    local add = S and S.st and S.st.wornAdded
+    if not add then return nil end
+    local parts = {}
+    for _, f in ipairs({ { "healing", "healing" }, { "int", "intellect" }, { "spirit", "spirit" }, { "mp5", "MP5" } }) do
+      local d = add[f[1]] or 0
+      if math.abs(d) >= 0.5 then parts[#parts + 1] = string.format("%+.0f %s", d, f[2]) end
+    end
+    if math.abs((add.crit or 0) * 100) >= 0.05 then parts[#parts + 1] = string.format("%+.1f%% crit", add.crit * 100) end
+    if #parts == 0 then return nil end
+    return "These include what your items and weapon enchant give on average over your fight (" ..
+      table.concat(parts, ", ") .. "), which the game's own numbers leave out. /hm check lists them."
+  end
+
   function E.ApplyStatOverrides(st, o)
     if not (o and next(o)) then return st end
     local out, orig = copy(st), {}

@@ -486,7 +486,8 @@ function E.StatDelta(input, stat)
     return { int = i, crit = i * m.critPctPerInt / 100, manaPool = i * 15 * gnome }
   end
   if stat == "spirit" then
-    local sp = m.spirit
+    -- insightShare: Insight on your weapon doubles your spirit that share of the fight (Core.lua)
+    local sp = m.spirit * (1 + (input.insightShare or 0))
     -- regen while casting: Meditation's share, or the share you typed on the Math tab
     local med = override(input.settings, "stat.castingShare")
       or E.Talents(input.talents, input.settings.rules, input.settings.overrides).meditation

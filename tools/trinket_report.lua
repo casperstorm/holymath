@@ -57,7 +57,7 @@ local function words(f)
   if f.cost then p[#p + 1] = f.cost .. " less mana " .. (f.n and "next spell" or "each spell") end
   local what = table.concat(p, ", ") .. ((f.d or 0) > 0 and (" for " .. f.d .. " s") or "")
   if f.use then return "Use: " .. what .. ((f.cd or 0) > 0 and (", cd " .. f.cd .. " s") or "") end
-  if f.on then return "Each " .. f.on .. ": " .. what end
+  if f.on then return "Each " .. f.on:gsub(" ", " or ") .. ": " .. what end
   return string.format("%g%% on a heal%s%s: %s", (f.p or 0) * 100, (f.ppm or 0) > 0 and (", " .. f.ppm .. " ppm") or "",
     (f.icd or 0) > 0 and (", icd " .. f.icd .. " s") or "", what)
 end

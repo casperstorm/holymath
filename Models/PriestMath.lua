@@ -126,6 +126,8 @@ local function statsSection(rows, S)
     return add(editable({ label, work, "", src }, "stat." .. field, unit, st[field], was[field]))
   end
   add({ head = "Your stats", anchor = "stats" })
+  local worn = E.WornNote and E.WornNote(S)
+  if worn then add({ note = worn }) end
   stat("Healing power", "read from the game", "healing", "int", "game")
   if (st.healingFromSpirit or 0) > 0 or was.healingFromSpirit then
     stat("  of it from spirit", pct(S.t.spiritualGuidance, 0) .. " of " .. n0(st.spirit) ..

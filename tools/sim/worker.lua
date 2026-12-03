@@ -484,14 +484,21 @@ local function simulate(it)
         end
       end
     else
-      local rate = f.on and ((ctx.casts[f.on] or 0) / FL) or ctx.cps
+      local rate = f.on and (GS.CastsOn(ctx.casts, f.on) / FL) or ctx.cps
       local chance = f.on and (f.p or 1) or (f.p or 0)
       if (f.ppm or 0) > 0 and ctx.cps > 0 then chance = chance + f.ppm / 60 / ctx.cps; rate = f.on and rate or ctx.cps end
       local icdReady, curS, curE = -1, nil, nil
+      -- the casts it rolls on: all your casts one after another (±30% spacing); one named
+      -- spell's (Dormant Heart on Greater Heal) at random times at its rate, since a playstyle
+      -- says how many there are, not when: you cast Greater Heal when someone needs it
+      local function gap()
+        if f.on then return -math.log(1 - math.random()) / rate end
+        return (0.7 + 0.6 * math.random()) / rate
+      end
       if rate > 0 and chance > 0 then
         for i = 0, FIGHTS - 1 do
           local s, e = i * PULL, i * PULL + FL
-          local t = s + math.random() / rate
+          local t = s + (f.on and gap() or math.random() / rate)
           while t < e do
             if t >= icdReady and math.random() < chance then
               if curE and t <= curE then curE = t + (f.d or 0)
@@ -501,7 +508,7 @@ local function simulate(it)
               end
               icdReady = t + (f.icd or 0)
             end
-            t = t + (0.7 + 0.6 * math.random()) / rate
+            t = t + gap()
           end
         end
         if curS then uptime = uptime + inFights(curS, curE) end

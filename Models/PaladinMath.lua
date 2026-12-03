@@ -113,6 +113,8 @@ local function statsSection(rows, S)
     return add(editable({ label, work, "", src }, "stat." .. field, unit, st[field], was[field]))
   end
   add({ head = "Your stats", anchor = "stats" })
+  local worn = E.WornNote and E.WornNote(S)
+  if worn then add({ note = worn }) end
   stat("Healing power", "read from the game", "healing", "int", "game")
   local cp = how.critParts
   stat("Crit on Holy spells", cp and (pct(cp.client, 2) .. " read from the game") or "read from the game", "crit", "pct", "game")

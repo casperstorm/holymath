@@ -156,7 +156,9 @@ function CR.ProcStats(E, S, proc, base)
     if rate <= 0 then return {} end
     local share = math.min(1, 10 / (45 + 1 / rate))
     local m = E.Multipliers(S.input)
-    return { spirit = share * S.st.spirit / math.max(0.01, m.spirit) }, share
+    -- st.insightSpirit: the average already in your stats (Insight on your weapon, Core.lua)
+    local spirit = S.st.spirit - (S.st.insightSpirit or 0)
+    return { spirit = share * spirit / math.max(0.01, m.spirit) }, share
   elseif proc == "revelation" then
     return { crit = 8 * direct * (1 - math.min(1, S.st.crit or 0)) }, 0.08
   end
@@ -196,25 +198,34 @@ function CR.RankEnchants(a)
     end
     return st
   end
-  local function compare(diff) return E.ConsumableCompare(S.rotation, S.st, S.input, diff, base) or 0 end
+  local function compare(diff, input) return E.ConsumableCompare(S.rotation, S.st, input or S.input, diff, base) or 0 end
   for _, row in ipairs(D.enchantRows or {}) do
     local list = {}
     local cur = active[row]
     -- what the one on now gives you: its stats are in yours (take them off), its proc isn't
-    local curOff, curProc = {}, 0
+    local curOff, curProc, inp = {}, 0, nil
     if cur and not cur.unknown then
       for k, v in pairs(cur.stats or {}) do curOff[k] = -v end
-      if cur.proc then curProc = compare(effective({ stats = {}, proc = cur.proc })) end
+      local inStats = cur.proc and S.st.wornProc and S.st.wornProc[cur.proc]
+      if inStats then
+        -- Insight or Revelation on your weapon is in your stats already (Core.lua): it comes
+        -- off like a stat, and without Insight a point of spirit is only that point
+        for k, v in pairs(inStats) do curOff[k] = (curOff[k] or 0) - v end
+        inp = E.copy(S.input)
+        inp.insightShare = nil
+      elseif cur.proc then
+        curProc = compare(effective({ stats = {}, proc = cur.proc }))
+      end
     end
     for _, e in ipairs(D.enchantByRow and D.enchantByRow[row] or {}) do
       if cur and cur.id == e.id then
-        local d = cur.proc and curProc or -compare(curOff)
+        local d = (cur.proc and not inp) and curProc or -compare(curOff, inp)
         list[#list + 1] = { it = e, d = d, pct = d / math.max(1, base.ehps - d), worn = true }
       else
         local diff = {}
         for k, v in pairs(curOff) do diff[k] = v end
         for k, v in pairs(effective(e)) do diff[k] = (diff[k] or 0) + v end
-        local d = compare(diff) - curProc
+        local d = compare(diff, inp) - curProc
         list[#list + 1] = { it = e, d = d, pct = d / math.max(1, base.ehps) }
       end
       yield()

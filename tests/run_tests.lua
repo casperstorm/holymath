@@ -1547,10 +1547,15 @@ do
   local function ramp(r, d, fl) local x = math.exp(-r * d); return 1 - ((1 - x) / r + (fl - d) * x) / fl end
   near("Blue Dragon: 3% a cast, 150 spirit for 15 s, from no buff at the pull", add.spirit, 150 * ramp(0.03 * 0.6, 15, 120))
   add = GS.Effects(named("Dormant Heart of the Mountain"), ctx)
-  -- Greater Heal every 30 s (a schedule, not at random): up 15 s after each, less the part
-  -- the fight's end cuts off (15 * 15 / 2 s over 4 casts' spacing)
-  near("Dormant Heart: +40 healing for 15 s after each Greater Heal (4 in the fight, evenly spaced)", add.healing,
-       40 * (4 / 120 * 15 - 4 / 120 * 15 * 15 / (2 * 120)))
+  -- Greater Heal 4 times in the fight at random times (a playstyle says how many, not when):
+  -- up 1 - e^(-r min(t, 15)) at time t, as a proc on every cast at that rate (tools/sim agrees)
+  near("Dormant Heart: +40 healing for 15 s after each Greater Heal (4 in the fight, at random times)", add.healing,
+       40 * ramp(4 / 120, 15, 120))
+  -- a paladin's Holy Light procs it too (wowsims' eternalPowerHeals); other spells don't
+  local hl = GS.Effects(named("Dormant Heart of the Mountain"), { fl = 120, cps = 0.6, casts = { HL = 4 }, oh = 0.25 })
+  local fol = GS.Effects(named("Dormant Heart of the Mountain"), { fl = 120, cps = 0.6, casts = { FLASH = 40 }, oh = 0.25 })
+  near("Dormant Heart on a paladin's Holy Light: as on Greater Heal", hl.healing, 40 * ramp(4 / 120, 15, 120))
+  ok("... and nothing on Flash of Light", (fol.healing or 0) == 0)
   -- a use's schedule over many fights: Headmaster's Charge (+20 int for 15 min, 10-min cooldown)
   -- is up the whole of every fight; a 5-min cooldown in 1-minute fights every 2 minutes: one
   -- fight in three (0, 6, 12 min ...)
@@ -1824,6 +1829,16 @@ do
   pin.settings.rules = P.SHEET_RULES
   local pt = P.Talents(pin.talents, pin.settings.rules)
   local pset = pin.settings
+  -- Insight on your weapon (Core.lua's input.insightShare): a point of spirit is that much more
+  do
+    local d0 = P.StatDelta(pin, "spirit")
+    local i2 = P.copy(pin); i2.insightShare = 0.2
+    local d1 = P.StatDelta(i2, "spirit")
+    near("paladin: with Insight 20% of the fight, spirit's regen x1.2", d1.oocRegen, d0.oocRegen * 1.2, 1e-9)
+    local q = E.copy(E.DEFAULTS); local e0 = E.StatDelta(q, "spirit"); q.insightShare = 0.2
+    local e1 = E.StatDelta(q, "spirit")
+    near("priest: with Insight 20% of the fight, spirit's healing (Spiritual Guidance) x1.2", e1.healing, e0.healing * 1.2, 1e-9)
+  end
   -- the sheet's Profile: 623 healing (its rounding: 623.17 fits every Spells row), 24.66% crit, 103 MP5,
   -- 7989.5 mana, 269.93 regen from spirit, 80.98 of it while casting (Reverence)
   local pst = { level = 60, healing = 623.17, crit = 0.24655, haste = 0, critMulti = 1.5, mp5 = 103, manaPool = 7989.5,

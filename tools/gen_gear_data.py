@@ -142,8 +142,10 @@ for chunk in re.split(r"\n\t\{ID: ", spell_body)[1:]:
 # A harmful-spell proc (Draconic Infused Emblem) never fires for a healer.
 HEAL_FLAGS = 0x400 | 0x4000
 # procs on one named spell, which the row doesn't say (wowsims, sim/common/forever/items_trinkets.go):
-# Dormant Heart of the Mountain's Eternal Power, on Greater Heal
-PROC_ON = {1249118: "GH"}
+# Dormant Heart of the Mountain's Eternal Power, on the wearer's big heal: Greater Heal or Holy Light
+# (wowsims' eternalPowerHeals; Healing Touch and Healing Wave are other classes'). Several are the
+# model's spell keys with spaces between; a class casts only its own.
+PROC_ON = {1249118: "GH HL"}
 
 
 # a heal counts only on your target (Blessed Prayer Beads, Ankh of Life: implicit target 21, a
@@ -176,6 +178,7 @@ def buff_value(sid):
         elif a == "A_PERIODIC_ENERGIZE" and e["misc"] == 0 and e["period"] > 0:
             # mana over time: MP5 while it lasts (only the part inside the fight counts)
             v["mp5"] = v.get("mp5", 0) + bp * 5000 / e["period"]
+            v["tick"] = 1    # mana ticks: not in the client's regen, so never taken out of it (Core.lua)
         elif t == "E_ENERGIZE" and e["misc"] == 0:
             v["mana"] = v.get("mana", 0) + bp
         elif t == "E_HEAL" and e["target"] == TARGET_ALLY:
@@ -221,6 +224,9 @@ def item_effects(it):
             if equip_id in PROC_ON:
                 fx["on"] = PROC_ON[equip_id]
         fx.update(v)
+        # the buff it puts on you, by spell id: while it's up, Holy Math takes what it gives out of
+        # the stats the client reads, since the fight counts the effect on average (Core.lua)
+        fx["aura"] = e["buffId"]
         out.append(fx)
         # a spell the buff casts on you as well, with its own duration: Mindtap Talisman's
         # Tapped Mind (-60 intellect for 2 minutes after the mana)
@@ -231,6 +237,7 @@ def item_effects(it):
                     extra = {k: fx[k] for k in ("use", "cd", "p", "ppm", "icd", "on") if k in fx}
                     extra["d"] = max(0, (spells[te["trigger"]]["dur"] or 0)) / 1000
                     extra.update(tv)
+                    extra["aura"] = te["trigger"]
                     out.append(extra)
     return out, uncounted
 
@@ -503,7 +510,7 @@ for it in keep:
     st = it["stats"]
     fxs = ""
     if it["fx"]:
-        fxs = ",{" + ",".join("{" + ",".join("%s=%s" % (k, lua(v) if isinstance(v, str) else ("%g" % v))
+        fxs = ",{" + ",".join("{" + ",".join("%s=%s" % (k, lua(v) if isinstance(v, str) else ("%d" % v if isinstance(v, int) else "%g" % v))
                                             for k, v in sorted(f.items()) if v) + "}" for f in it["fx"]) + "}"
     kinds = 0
     for c in it["cats"]:

@@ -52,13 +52,24 @@ end
 -- a second), from the item data, in your fight now: for the item tooltips everywhere.
 -- r: the playstyle's result whose casts the procs roll on (default: yours).
 function ns.GearEffectsFor(link, S, r)
-  local D, solver = ns.GearData, ns.GearSolve
-  if not (D and solver and S and S.weights and S.weights.base) then return nil end
-  local key = ns.LinkKey(link)
-  local it = key and D.byKey and (D.byKey[key] or D.byKey[key:match("^(%d+)")])
-  if not (it and it.fx) then return nil end
-  local set = S.input.settings
-  r = r or S.weights.base
+  if not (S and S.weights and S.weights.base) then return nil end
+  return ns.GearEffects(link, S.input.settings, r or S.weights.base)
+end
+
+-- The item data's row for a link with use or proc effects (it.fx), or nil.
+function ns.GearItemFx(link)
+  local D = ns.GearData
+  local key = D and D.byKey and ns.LinkKey(link)
+  local it = key and (D.byKey[key] or D.byKey[key:match("^(%d+)")])
+  return it and it.fx and it or nil
+end
+
+-- The same with your settings and a playstyle's result r (Core.lua counts what you wear
+-- with it, before the rest of the state is there).
+function ns.GearEffects(link, set, r)
+  local solver = ns.GearSolve
+  local it = ns.GearItemFx(link)
+  if not (solver and it and r) then return nil end
   local ctx = { fl = set.fightLength, casts = {}, oh = set.overheal and set.overheal.FLASH or 0, pull = set.pullEvery }
   local total = (r.fiveSecondCasts or 0) + (r.innerFocus and r.innerFocus.casts or 0)
   for _, s in ipairs(r.steps or {}) do

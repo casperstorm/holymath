@@ -107,6 +107,21 @@ local function Rebuild()
   -- a Mender's Potion active now: the tooltips above had its healing in them (as
   -- they should); the fight counts potions over the whole fight, so it comes out
   if (st.potionBuff or 0) > 0 then st.healing = math.max(0, st.healing - st.potionBuff) end
+  -- Insight's buff up now: the same, its doubled spirit comes out (counted on average below)
+  if st.insightBuff then
+    local extra = G.TakeOutInsight(st, input)
+    info.how.insightBuff = string.format("Insight's buff active: its +%d spirit taken out (counted over the fight when your weapon has Insight)", extra)
+  end
+  -- a buff from what you wear up now (a trinket's use or proc): the same, what it gives
+  -- comes out (each item's effects are counted on average below)
+  local worn = (not st.invalid) and G.WornWithEffects() or {}
+  if #worn > 0 then
+    local names = G.TakeOutItemBuffs(st, input, worn)
+    if #names > 0 then
+      info.how.itemBuffs = "Buffs from your items active: " .. table.concat(names, ", ") ..
+        " - taken out (counted over the fight)"
+    end
+  end
   -- a reading held back as a buff's: look again once a buff would be over, so a
   -- lasting change becomes the rank's own even if nothing else happens meanwhile
   -- (a heal kept from outside an instance has no new reading to wait for)
@@ -154,6 +169,80 @@ local function Rebuild()
     rot = db.rotation
   else
     rot = best and E.BEST or E.DEFAULT_ROTATION
+  end
+  -- What you wear that the game's stats leave out, counted on average over your fight like
+  -- the item tooltips count it, in your stats like the rest of your gear: your items' use
+  -- and proc effects (Dormant Heart, Serenity Field...), then Insight and Revelation on your
+  -- weapon (the Consumables tab's figures). Insight comes after the items, so it doubles
+  -- their spirit too. st.wornProc: each enchant's part, which the Consumables tab takes off.
+  if not st.invalid then
+    local ok, err = pcall(function()
+      local base = E.Rotation(rot, st, t, input.settings)
+      if not base then return end
+      local added = {}   -- st.wornAdded: what all this added, for the notes beside your stats
+      local function add(stat, n)
+        for k, v in pairs(E.StatDelta(input, stat)) do
+          st[k] = (st[k] or 0) + v * n
+          added[k] = (added[k] or 0) + v * n
+        end
+        st.wornAdded = added
+      end
+      local copied = false
+      local function own() if not copied then st, copied = E.copy(st), true end end
+      local fx, heal, names = {}, 0, {}
+      for _, w in ipairs(worn) do
+        local a, h = ns.GearEffects(w.link, input.settings, base)
+        if a then
+          for k, v in pairs(a) do fx[k] = (fx[k] or 0) + v end
+          heal = heal + (h or 0)
+          names[#names + 1] = w.it.name
+        end
+      end
+      if #names > 0 then
+        own()
+        for k, v in pairs(fx) do add(k, v) end
+        st.wornFx, st.wornHeal = fx, heal
+        local parts = {}
+        for _, k in ipairs({ "healing", "int", "spirit", "mp5", "crit" }) do
+          if (fx[k] or 0) > 0.05 then parts[#parts + 1] = string.format("+%.1f %s", fx[k], k == "crit" and "% crit" or k) end
+        end
+        info.how.worn = string.format("Your items' effects (%s), on average: %s", table.concat(names, ", "),
+          #parts > 0 and table.concat(parts, ", ") or "nothing for your playstyle")
+        if heal > 0.05 then
+          info.how.worn = info.how.worn .. string.format("; their heals (%.1f HPS) aren't in your HPS", heal)
+        end
+      end
+      local enchant = G.WeaponEnchant()
+      local CR = ns.ConsumableRank
+      if CR and enchant == G.INSIGHT_ENCHANT then
+        local a, share = CR.ProcStats(E, { st = st, input = input }, "insight", base)
+        if (a.spirit or 0) > 0 then
+          own()
+          add("spirit", a.spirit)
+          st.wornProc = { insight = a }
+          st.insightSpirit = a.spirit * E.Multipliers(input).spirit
+          -- and every point of spirit you add is that much more while it's up
+          input.insightShare = share
+          info.how.insight = string.format("Insight on your weapon: up %.0f%% of the fight, +%.0f spirit on average (and the healing Spiritual Guidance makes of it)",
+            share * 100, st.insightSpirit)
+        end
+      elseif CR and enchant == G.REVELATION_ENCHANT then
+        local a = CR.ProcStats(E, { st = st, input = input }, "revelation", base)
+        if (a.crit or 0) > 0 then
+          own()
+          add("crit", a.crit)
+          st.wornProc = { revelation = a }
+          info.how.revelation = string.format("Revelation on your weapon: +%.1f%% crit on average", a.crit)
+        end
+      end
+    end)
+    if not ok then ns.LogError("worn", err) end
+    -- a stat you typed on the Math tab is still yours: it wins over the average too
+    if st.wornAdded and st.orig and E.ApplyStatOverrides and type(db.overrides) == "table" then
+      local orig = st.orig
+      st = E.ApplyStatOverrides(st, db.overrides)
+      st.orig = orig
+    end
   end
   local weights = (not st.invalid) and E.Weights(rot, st, input) or nil
   state = { input = input, st = st, gameSt = gameSt, t = t, info = info, rotation = rot, best = best, weights = weights,
@@ -387,6 +476,8 @@ local function Summary()
   say("%s, %d s fight  (spell data: %s)", E.ROTATIONS[S.rotation].name, set.fightLength, E.DATA.source)
   print(string.format("  Your stats: healing %.0f, int %.0f, spirit %.0f, crit %.1f%%, MP5 %.0f, mana %.0f, regen %.0f/%.0f per 5 s (out of / in combat)",
     st.healing, st.int, st.spirit, st.crit * 100, st.mp5, st.manaPool, st.oocRegen, st.combatRegen))
+  local note = E.WornNote and E.WornNote(S)
+  if note then print("  " .. note) end
   if #S.info.how.missing > 0 then
     if InCombatLockdown and InCombatLockdown() then
       print("  Your stats can't be read in combat; Holy Math fills them in when the fight ends.")
@@ -416,6 +507,11 @@ local function Check()
   print("  Regen: " .. S.info.how.regen)
   print("  Talents read via: " .. S.info.talentSource)
   if S.info.how.potionBuff then print("  Potion: " .. S.info.how.potionBuff) end
+  if S.info.how.insightBuff then print("  " .. S.info.how.insightBuff) end
+  if S.info.how.insight then print("  " .. S.info.how.insight) end
+  if S.info.how.itemBuffs then print("  " .. S.info.how.itemBuffs) end
+  if S.info.how.worn then print("  " .. S.info.how.worn) end
+  if S.info.how.revelation then print("  " .. S.info.how.revelation) end
   local found, missing = {}, {}
   for key, name in pairs(E.TALENT_NAMES) do
     local r = S.info.talentsByName[name]
@@ -619,8 +715,10 @@ local function Dump()
     local h = HolyMathDB.history or {}
     local base, casting = G.safe(GetManaRegen)
     local snap = { time = d.time, level = d.level, inCombat = d.inCombat, inInstance = d.inInstance, zone = d.zone,
-                   healing = S and S.st.healing,
-                   int = S and S.st.int, spirit = S and S.st.spirit, regen = { base, casting }, tooltips = {},
+                   -- the client's own numbers, as read (the regen check pairs them with its regen)
+                   healing = G.safe(GetSpellBonusHealing),
+                   int = select(2, G.safe(UnitStat, "player", 4)), spirit = select(2, G.safe(UnitStat, "player", 5)),
+                   regen = { base, casting }, tooltips = {},
                    spellCrit = { G.safe(GetSpellCritChance, 2), G.safe(GetSpellCritChance, 6) } }
     for _, r in ipairs(S and S.info.client or {}) do
       if r.client then snap.tooltips[r.key .. " " .. r.rank] = r.client end

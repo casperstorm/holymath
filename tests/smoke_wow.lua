@@ -581,6 +581,169 @@ postCalls[0](GameTooltip)
 expect(#GameTooltip.lines == 0, "off-hand next to an equipped staff: no verdict")
 GetInventoryItemLink = realInv
 
+-- Insight: its buff up now comes out of what's read; on your weapon it's counted on average
+do
+  ns.MarkDirty(); local S0 = ns.State()
+  local m = ns.model.Multipliers(S0.input)
+  local med = ns.model.CastingRegenShare(S0.input.talents)
+  local per = ns.model.DATA.regen.perSpirit
+  local realStat, realHeal2, realDmg, realRegen, realAuras =
+    UnitStat, GetSpellBonusHealing, GetSpellBonusDamage, GetManaRegen, C_UnitAuras.GetAuraDataByIndex
+  local sp = S0.gameSt.spirit
+  -- the client with the buff up: spirit doubled, and what that spirit gives with it
+  UnitStat = function(u, i) if i == 5 then return sp * 2, sp * 2, 0, 0 end return realStat(u, i) end
+  GetSpellBonusHealing = function() return realHeal2() + sp * m.healingPerSpirit end
+  GetSpellBonusDamage = function(s) return realDmg(s) + sp * m.spellDamagePerSpirit end
+  GetManaRegen = function() local b, c = realRegen(); return b + per * sp, c + per * sp * med end
+  C_UnitAuras.GetAuraDataByIndex = function(u, i, f)
+    if i == 3 then return { name = "Insight", spellId = 1299796 } end
+    return realAuras(u, i, f)
+  end
+  ns.MarkDirty(); local S1 = ns.State()
+  local function near(a, b) return math.abs(a - b) < 0.01 end
+  expect(near(S1.st.spirit, S0.st.spirit) and near(S1.st.healing, S0.st.healing) and near(S1.st.spelldamage, S0.st.spelldamage)
+    and near(S1.st.oocRegen, S0.st.oocRegen) and near(S1.st.combatRegen, S0.st.combatRegen)
+    and near(S1.st.healingFromSpirit, S0.st.healingFromSpirit),
+    string.format("Insight's buff up: stats as without it (spirit %.1f / %.1f, healing %.1f / %.1f)",
+      S1.st.spirit, S0.st.spirit, S1.st.healing, S0.st.healing))
+  expect(S1.info.how.insightBuff and not S1.info.how.insight and not S1.input.insightShare,
+    "... said in /hm check; no average without Insight on the weapon")
+  UnitStat, GetSpellBonusHealing, GetSpellBonusDamage, GetManaRegen, C_UnitAuras.GetAuraDataByIndex =
+    realStat, realHeal2, realDmg, realRegen, realAuras
+  -- Insight on the weapon (enchant 8216 in the link): up about a fifth of the fight
+  ITEMS["|Hitem:2003:0:|h"] = { loc = "INVTYPE_WEAPONMAINHAND", lines = { "Mace", "+10 Intellect" } }
+  local realInv = GetInventoryItemLink
+  GetInventoryItemLink = function(u, slot) if slot == 16 then return "|Hitem:2003:8216:|h" end return realInv(u, slot) end
+  ns.MarkDirty(); local S2 = ns.State()
+  local share = S2.input.insightShare or 0
+  expect(share > 0.15 and share < 0.25 and near(S2.st.insightSpirit, S0.st.spirit * share)
+    and near(S2.st.spirit, S0.st.spirit * (1 + share)) and S2.st.healing > S0.st.healing,
+    string.format("Insight on your weapon: +%.0f%% spirit on average (%.1f -> %.1f)", share * 100, S0.st.spirit, S2.st.spirit))
+  expect(S2.weights.spirit > S0.weights.spirit and S2.info.how.insight,
+    string.format("... a point of spirit worth more with it (%.3f -> %.3f HPS)", S0.weights.spirit, S2.weights.spirit))
+  expect(S2.gameSt.spirit == S0.gameSt.spirit, "... the game's own numbers kept apart")
+  -- the Consumables tab: Insight on now is what taking it off loses; no second Insight in your stats
+  local CR, C = ns.ConsumableRank, ns.ConsumableData
+  local r = CR.RankEnchants({ E = ns.model, D = C, S = S2, ids = { [16] = 8216 } })
+  local r0 = CR.RankEnchants({ E = ns.model, D = C, S = S0 })
+  local function val(res, n) for _, row in ipairs(res.rows) do if row.row == "weapon" then
+    for _, e in ipairs(row.items) do if e.it.name == n then return e end end end end end
+  local on, off = val(r, "Enchant Weapon - Insight"), val(r0, "Enchant Weapon - Insight")
+  expect(on and off and on.worn and math.abs(on.d - off.d) < 0.05 * off.d,
+    string.format("... worth the same on the tab worn (%.1f) as over none (%.1f)", on and on.d or -1, off and off.d or -1))
+  local rev, rev0 = val(r, "Enchant Weapon - Revelation"), val(r0, "Enchant Weapon - Revelation")
+  expect(rev and rev0 and math.abs(rev.d - (rev0.d - off.d)) < 0.05 * off.d,
+    string.format("... Revelation in its place: its worth less Insight's (%.1f, %.1f - %.1f)", rev and rev.d or -1, rev0 and rev0.d or -1, off.d))
+  -- Revelation on the weapon: its crit on average, and on the tab worth what it was over none
+  GetInventoryItemLink = function(u, slot) if slot == 16 then return "|Hitem:2003:8217:|h" end return realInv(u, slot) end
+  ns.MarkDirty(); local S3 = ns.State()
+  local rc = S3.st.wornProc and S3.st.wornProc.revelation and S3.st.wornProc.revelation.crit or 0
+  expect(rc > 0 and near(S3.st.crit, S0.st.crit + rc / 100) and S3.info.how.revelation and not S3.input.insightShare,
+    string.format("Revelation on your weapon: +%.1f%% crit on average", rc))
+  local r3 = CR.RankEnchants({ E = ns.model, D = C, S = S3, ids = { [16] = 8217 } })
+  local onR = val(r3, "Enchant Weapon - Revelation")
+  expect(onR and onR.worn and math.abs(onR.d - rev0.d) < 0.05 * math.max(1, rev0.d),
+    string.format("... worth the same on the tab worn (%.1f) as over none (%.1f)", onR and onR.d or -1, rev0.d))
+  GetInventoryItemLink = realInv
+  ns.MarkDirty(); ns.State()
+end
+
+-- what you wear with use and proc effects: counted on average; their buffs up now come out
+do
+  local HEART, SERENITY, WIND, PLAIN = "|Hitem:249473:0:|h", "|Hitem:272439:0:|h", "|Hitem:11819:0:|h", "|Hitem:3005:0:|h"
+  ITEMS[HEART] = { loc = "INVTYPE_TRINKET", lines = { "Dormant Heart of the Mountain" } }
+  ITEMS[SERENITY] = { loc = "INVTYPE_TRINKET", lines = { "Serenity Field", "Equip: Increases healing done by spells and effects by up to 21." } }
+  ITEMS[WIND] = { loc = "INVTYPE_TRINKET", lines = { "Second Wind" } }
+  ITEMS[PLAIN] = { loc = "INVTYPE_TRINKET", lines = { "Big Trinket", "Equip: Increases healing done by spells and effects by up to 120." } }
+  local realInv, realHeal2, realStat, realRegen, realAuras =
+    GetInventoryItemLink, GetSpellBonusHealing, UnitStat, GetManaRegen, C_UnitAuras.GetAuraDataByIndex
+  local worn = {}
+  GetInventoryItemLink = function(u, slot) if worn[slot] then return worn[slot] end return realInv(u, slot) end
+  local function wear(a, b) worn[13], worn[14] = a, b; ns.ClearVerdicts(); ns.MarkDirty(); return ns.State() end
+  local aura
+  C_UnitAuras.GetAuraDataByIndex = function(u, i, f)
+    if aura and i == 3 and f ~= "HARMFUL" then return { name = "buff", spellId = aura } end
+    return realAuras(u, i, f)
+  end
+  local function near(a, b, tol) return math.abs(a - b) <= (tol or 0.01) end
+  local S0 = wear(nil, nil)
+  local S1 = wear(HEART, nil)
+  local fx = S1.st.wornFx or {}
+  expect((fx.healing or 0) == 0 and near(S1.st.healing, S0.st.healing) and S1.info.how.worn,
+    string.format("Dormant Heart worn, a playstyle with no Greater Heal (%s): nothing on average", S1.rotation))
+  -- its buff up now: +40 healing in what the game shows, taken out
+  aura = 1249119
+  GetSpellBonusHealing = function() return realHeal2() + 40 end
+  local S2 = wear(HEART, nil)
+  expect(near(S2.st.healing, S1.st.healing) and S2.info.how.itemBuffs,
+    string.format("... its buff up: the same healing (%.1f / %.1f)", S2.st.healing, S1.st.healing))
+  GetSpellBonusHealing = realHeal2
+  -- Serenity Field's use up: +72 spirit (with what it gives) taken out
+  local m = ns.model.Multipliers(S0.input)
+  local med = ns.model.CastingRegenShare(S0.input.talents)
+  local per = ns.model.DATA.regen.perSpirit
+  aura = nil
+  local S3 = wear(SERENITY, nil)
+  aura = 1291103
+  local sp = 72 * m.spirit
+  UnitStat = function(u, i) if i == 5 then local v = realStat(u, i) + sp; return v, v, 0, 0 end return realStat(u, i) end
+  GetSpellBonusHealing = function() return realHeal2() + sp * m.healingPerSpirit end
+  GetManaRegen = function() local b, c = realRegen(); return b + per * sp, c + per * sp * med end
+  local S4 = wear(SERENITY, nil)
+  local sf = S3.st.wornFx and S3.st.wornFx.spirit or 0
+  expect(sf > 0 and near(S3.st.spirit, S0.st.spirit + sf * m.spirit) and S3.st.healing > S0.st.healing,
+    string.format("Serenity Field worn: +%.1f spirit on average in your stats, and its Spiritual Guidance healing", sf))
+  expect(near(S4.st.spirit, S3.st.spirit) and near(S4.st.healing, S3.st.healing) and near(S4.st.oocRegen, S3.st.oocRegen)
+    and near(S4.st.combatRegen, S3.st.combatRegen),
+    string.format("Serenity Field's use up: the same spirit (%.1f / %.1f), healing and regen", S4.st.spirit, S3.st.spirit))
+  UnitStat, GetSpellBonusHealing, GetManaRegen = realStat, realHeal2, realRegen
+  -- what's shown says so: /hm and the Math tab; a spirit you typed stays yours
+  aura = nil
+  wear(SERENITY, nil)
+  printed = {}
+  SlashCmdList.HOLYMATH("show")
+  expect(table.concat(printed, " "):find("These include what your items and weapon enchant give on average"),
+    "/hm: your stats say they include your items' effects on average")
+  ns.db.overrides = { ["stat.healing"] = 900 }
+  local S7 = wear(SERENITY, nil)
+  expect(S7.st.healing == 900 and S7.st.orig and near(S7.st.orig.healing, S0.st.healing),
+    string.format("healing power you typed wins over the average (%.1f; the game's %.1f)", S7.st.healing, S7.st.orig and S7.st.orig.healing or -1))
+  ns.db.overrides = {}
+  -- Second Wind: mana ticks, which the game's regen doesn't show: nothing to take out
+  aura = nil
+  local S5 = wear(WIND, nil)
+  aura = 15604
+  local S6 = wear(WIND, nil)
+  expect(not S6.info.how.itemBuffs, "... and /hm check doesn't name it as taken out")
+  -- the client's while-casting regen the same as out of combat (seen in game with Second Wind
+  -- up, in combat): spirit's regen from the game data's formula, MP5 the rest
+  local realRegen3 = GetManaRegen
+  GetManaRegen = function() local b = realRegen3(); return b, b end
+  local S8 = wear(WIND, nil)
+  local formula = 5 * (ns.model.DATA.regen.base + ns.model.DATA.regen.perSpirit * S8.gameSt.spirit)
+  local b0 = realRegen3() * 5
+  expect(near(S8.gameSt.oocRegen, formula) and near(S8.gameSt.mp5, b0 - formula) and S8.info.how.regen:find("didn't fit"),
+    string.format("while-casting regen read as out of combat: spirit %.1f (formula %.1f), MP5 %.1f", S8.gameSt.oocRegen, formula, S8.gameSt.mp5))
+  GetManaRegen = realRegen3
+  expect(near(S6.st.mp5, S5.st.mp5) and (S5.st.wornFx and S5.st.wornFx.mp5 or 0) > 0,
+    string.format("Second Wind: its mana on average (+%.1f MP5), its ticks never taken out (%.1f / %.1f)",
+      S5.st.wornFx and S5.st.wornFx.mp5 or -1, S6.st.mp5, S5.st.mp5))
+  aura = nil
+  -- the tooltips: one trinket in place of the other is the other way round in reverse
+  wear(HEART, PLAIN)
+  local a = ns.ItemVerdict(SERENITY)
+  wear(SERENITY, PLAIN)
+  local b = ns.ItemVerdict(HEART)
+  local da, db = a and a.rows[1].d or 0, b and b.rows[1].d or 0
+  expect(a and b and math.abs(da + db) < 0.1 * math.max(math.abs(da), math.abs(db), 1),
+    string.format("Serenity Field over Dormant Heart %+.1f, the other way %+.1f", da, db))
+  -- the one you wear: what it gives you
+  local w = ns.ItemVerdict(SERENITY)
+  expect(w and w.worth and w.worth.d > 0, "... and the one worn shows its worth")
+  GetInventoryItemLink, C_UnitAuras.GetAuraDataByIndex = realInv, realAuras
+  ns.ClearVerdicts(); ns.MarkDirty(); ns.State()
+end
+
 -- a spellbook API that throws: /hm dump still saves the other sections
 local realSB = C_SpellBook.GetNumSpellBookSkillLines
 C_SpellBook.GetNumSpellBookSkillLines = function() error("boom") end

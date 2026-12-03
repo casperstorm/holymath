@@ -77,22 +77,19 @@ GS.UseSchedule = useSchedule
 
 -- a proc that refreshes, at rate r a second, lasting d: the share of the fight it's up,
 -- starting from no buff at the pull (1 - e^(-r min(t, d)) at time t, averaged)
--- a proc on every cast of one spell (Dormant Heart on Greater Heal): a playstyle casts it
--- on a schedule, every 1/r seconds, from a random point in the first gap; up d after each
--- cast (refreshed), cut off at the fight's end
-local function everyCastShare(r, d, fl)
-  if r <= 0 or d <= 0 then return 0 end
-  local gap = 1 / r
-  if d < gap then return math.max(0, math.min(1, r * d - r * d * d / (2 * fl))) end
-  return math.max(0, math.min(1, 1 - gap / (2 * fl)))
-end
-
 local function procShare(r, d, fl, carried)
   if r <= 0 or d <= 0 then return 0 end
   if carried then return 1 - math.exp(-r * d) end
   if fl <= d then return 1 - (1 - math.exp(-r * fl)) / (r * fl) end
   local x = math.exp(-r * d)
   return 1 - ((1 - x) / r + (fl - d) * x) / fl
+end
+
+-- The casts of the spells a proc rolls on (fx.on: spell keys with spaces between, "GH HL").
+function GS.CastsOn(casts, on)
+  local n = 0
+  for k in tostring(on):gmatch("%S+") do n = n + (casts and casts[k] or 0) end
+  return n
 end
 
 function GS.Effects(it, ctx)
@@ -113,12 +110,14 @@ function GS.Effects(it, ctx)
         add.mp5 = (add.mp5 or 0) + f.cost * casts / fl * 5
       end
     else
-      local rate = f.on and ((ctx.casts and ctx.casts[f.on] or 0) / fl * (f.p or 1)) or ((f.p or 0) * (ctx.cps or 0))
+      -- a proc on one named spell (Dormant Heart on Greater Heal) rolls on that spell's casts,
+      -- taken at random times at their rate: a playstyle says how many, not when (you heal
+      -- when someone needs it). Kept up on purpose, every 15 s, it does better than this.
+      local rate = f.on and (GS.CastsOn(ctx.casts, f.on) / fl * (f.p or 1)) or ((f.p or 0) * (ctx.cps or 0))
       rate = rate + (f.ppm or 0) / 60
       local carried = (f.d or 0) >= pull - fl
       if rate <= 0 then share = 0
       elseif (f.icd or 0) > 0 then share = math.min(1, (f.d or 0) / (f.icd + 1 / rate))
-      elseif f.on and (f.p or 1) >= 1 and not carried then share = everyCastShare(rate, f.d or 0, fl)
       else share = procShare(rate, f.d or 0, fl, carried) end
     end
     for _, k in ipairs({ "healing", "int", "spirit", "mp5", "crit" }) do

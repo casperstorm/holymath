@@ -329,7 +329,9 @@ function E.StatDelta(input, stat)
   if stat == "spirit" then
     local share = override(input.settings, "stat.castingShare")
       or E.Talents(input.talents, input.settings.rules, input.settings.overrides).reverence
-    return { spirit = m.spirit, oocRegen = m.spirit * m.regenPerSpirit, combatRegen = m.spirit * m.regenPerSpirit * share }
+    -- insightShare: Insight on your weapon doubles your spirit that share of the fight (Core.lua)
+    local sp = m.spirit * (1 + (input.insightShare or 0))
+    return { spirit = sp, oocRegen = sp * m.regenPerSpirit, combatRegen = sp * m.regenPerSpirit * share }
   end
   if stat == "spelldamage" then return { spelldamage = 1 } end
 end
