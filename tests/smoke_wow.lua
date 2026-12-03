@@ -1756,8 +1756,8 @@ do
   expect(r and r.now > 0 and not O.consWorking, "Consumables tab: worked out on open (" .. tostring(r and r.now) .. " HPS)")
   local shownRows = {}
   for _, row in ipairs(O.consRows) do if row.shown then shownRows[#shownRows + 1] = row.def.name end end
-  expect(table.concat(shownRows, ",") == "Flask,Elixir,Weapon oil,Potion,Food and drink,Rune",
-    "6 rows: flask, elixir, weapon oil | potion, food and drink, rune (" .. table.concat(shownRows, ",") .. ")")
+  expect(table.concat(shownRows, ",") == "Flask,Healing elixir,MP5 elixir,Crit elixir,Weapon oil,Food and drink,Rum or stout,Zanza buff,Potion,Rune",
+    "10 rows: flask, three elixirs, weapon oil | food and drink, rum or stout, Zanza, potion, rune (" .. table.concat(shownRows, ",") .. ")")
   local function rowNamed(n) for _, row in ipairs(O.consRows) do if row.shown and row.def.name == n then return row end end end
   local flask = rowNamed("Flask")
   expect(flask.shown and flask.icons[1].entry and flask.icons[1].entry.it.name == "Flask of Distilled Wisdom"
@@ -1782,7 +1782,7 @@ do
   for _, row in ipairs(O.consResult.rows) do
     if row.row ~= "potion" and row.row ~= "rune" then for _, e in ipairs(row.items) do if e.d < -1e-6 then nonneg = false end end end
   end
-  expect(rowNamed("Elixir").icons[1].entry.it.name == "Greater Cleric's Elixir"
+  expect(rowNamed("Healing elixir").icons[1].entry.it.name == "Greater Cleric's Elixir"
     and rowNamed("Food and drink").icons[1].entry.it.name == "Sage's Tea" and nonneg,
     "Greater Cleric's Elixir and Sage's Tea lead their rows; no buff worth less than none")
   expect(O.consNote.text:find("Level 60") and O.consNote.text:find("HPS now"), "above the rows: level, playstyle, fight (" .. O.consNote.text .. ")")
@@ -1827,11 +1827,11 @@ do
   GetWeaponEnchantInfo = function() return true, 1800000, 0, 2629 end
   ns.MarkDirty(); O.Refresh(true)
   r = O.consResult
-  expect(r.active.elixir and r.active.elixir.name == "Greater Cleric's Elixir"
+  expect(r.active.elixirHeal and r.active.elixirHeal.name == "Greater Cleric's Elixir"
     and r.active.food and r.active.food.name == "Sunny Tea" and r.active.oil and r.active.oil.name == "Brilliant Mana Oil",
     "what you have on: the elixir, the tea by its amount (Sunny Tea), the oil by its enchant")
   local heb
-  for _, b in ipairs(rowNamed("Elixir").icons) do if b.entry and b.entry.worn then heb = b end end
+  for _, b in ipairs(rowNamed("Healing elixir").icons) do if b.entry and b.entry.worn then heb = b end end
   expect(heb and heb.entry.it.name == "Greater Cleric's Elixir" and heb.entry.d > 0 and heb.tick.shown,
     "the elixir you have on: in its row, ticked, worth what it gives")
   heb.scripts.OnEnter(heb)
@@ -1843,12 +1843,16 @@ do
   local stip = table.concat(GameTooltip.lines, " | ")
   expect(stip:find("In place of Sunny Tea"), "Sage's Tea: in place of the Sunny Tea you have on (" .. stip .. ")")
   sage.scripts.OnLeave(sage)
-  -- one elixir at a time: another counts in place of the Cleric's you have on
-  local owlB
-  for _, b in ipairs(rowNamed("Elixir").icons) do if b.entry and not b.entry.worn then owlB = b; break end end
+  -- a lesser healing elixir counts in place of the Cleric's you have on; an MP5 elixir besides it
+  local owlB, mageB
+  for _, b in ipairs(rowNamed("Healing elixir").icons) do if b.entry and not b.entry.worn then owlB = b; break end end
   owlB.scripts.OnEnter(owlB)
-  expect(table.concat(GameTooltip.lines, " "):find("In place of Greater Cleric's Elixir"), "another elixir: in place of the one you have on")
+  expect(table.concat(GameTooltip.lines, " "):find("In place of Greater Cleric's Elixir"), "another healing elixir: in place of the one you have on")
   owlB.scripts.OnLeave(owlB)
+  for _, b in ipairs(rowNamed("MP5 elixir").icons) do if b.entry then mageB = b; break end end
+  mageB.scripts.OnEnter(mageB)
+  expect(not table.concat(GameTooltip.lines, " "):find("In place of"), "an MP5 elixir: on top of the healing one")
+  mageB.scripts.OnLeave(mageB)
   C_UnitAuras.GetAuraDataByIndex, GetWeaponEnchantInfo = realAuras, realEnchant
 
   -- in combat: the list stays as it is
@@ -1912,7 +1916,7 @@ do
   wp.icons[1].scripts.OnLeave(wp.icons[1])
   GetInventoryItemLink = realInv
   HolyMathDB.consumables.view = "consumables"; O.consKey = nil; O.FillConsumables()
-  expect(O.consResult.view == "consumables" and O.consRows[1].def.name == "Flask" and not O.consRows[8].shown,
+  expect(O.consResult.view == "consumables" and O.consRows[1].def.name == "Flask" and not O.consRows[11].shown,
     "... and back to Consumables")
 
   -- the bag tooltips' item key: a worn item's random suffix is matched with it

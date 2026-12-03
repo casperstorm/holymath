@@ -2,13 +2,14 @@
      The Consumables tab: what to eat, drink and use for the most healing, worked out for your
      character as it is (level, talents, stats, the playstyle Holy Math counts you as, the fight
      on the Stats tab) by Models/ConsumableRank.lua. A row per thing you can have at once
-     (one flask, one elixir, one weapon oil, one food or drink, a potion, a rune), laid out as KeystoneLoot's
+     (one flask; a healing, an MP5 and a crit elixir; one weapon oil; one food or drink; a rum or stout;
+     a Zanza buff; a potion; a rune), laid out as KeystoneLoot's
      loot window:
 
        Level 60, Renew filler, 120 s fight.
        +--------------------------------------------------------------------------+
        | [icon] Flask            [best][2nd]...   | [icon] Food        [best]...  |
-       | [icon] Elixir           [best][2nd]...   | [icon] Food and drink [best]...|
+       | [icon] Healing elixir   [best][2nd]...   | [icon] Food and drink [best]...|
        +--------------------------------------------------------------------------+
 
      The first is the best for you. A gold tick: you have it on (a potion or rune: it's in
@@ -36,10 +37,14 @@ local TICK = "Interface\\RaidFrame\\ReadyCheck-Ready"
 -- one row per thing you can have at once, two columns
 local ROWS = {
   { key = "flask", name = "Flask" },
-  { key = "elixir", name = "Elixir" },
+  { key = "elixirHeal", name = "Healing elixir" },
+  { key = "elixirMp5", name = "MP5 elixir" },
+  { key = "elixirCrit", name = "Crit elixir" },
   { key = "oil", name = "Weapon oil" },
-  { key = "potion", name = "Potion" },
   { key = "food", name = "Food and drink" },
+  { key = "rum", name = "Rum or stout" },
+  { key = "zanza", name = "Zanza buff" },
+  { key = "potion", name = "Potion" },
   { key = "rune", name = "Rune" },
 }
 local PER_COL = 6
@@ -364,8 +369,9 @@ local function Row(pane, i)
 end
 
 local FOOT = {
-  consumables = "Each row is one thing you can have at once: one flask, one elixir, one weapon oil, one food or " ..
-    "drink, and a potion and a rune on their cooldowns; the best for you first. What each adds to your healing per second, worked out for your stats, " ..
+  consumables = "Each row is one thing you can have at once: one flask; one healing, one MP5 and one crit elixir " ..
+    "(the crit ones' intellect or spirit is overridden by class buffs); one weapon oil; one food or drink; one rum or " ..
+    "stout; one Zanza buff; and a potion and a rune on their cooldowns; the best for you first. What each adds to your healing per second, worked out for your stats, " ..
     "the playstyle Holy Math counts you as and your fight (Stats tab); in place of the one you have on. A gold tick: " ..
     "you have it on (a potion or rune: it's in your potion list); a white one: it's in your bags. Right-click an item " ..
     "for its Wowhead page.",
@@ -402,7 +408,7 @@ local function ShowChoice(pane, y)
   label:ClearAllPoints()
   label:SetPoint("RIGHT", dd, "LEFT", -8, 0)
   U.Tip(dd, "Show", "Consumables: what to eat, drink and use, a row for each thing you can have at once (one flask, " ..
-    "one elixir, one weapon oil, one food or drink, a potion, a rune). " ..
+    "elixirs of each kind, one weapon oil, one food or drink, a potion, a rune...). " ..
     "Enchants: the best enchant for each slot.")
   O.controls.consView = dd
   return dd

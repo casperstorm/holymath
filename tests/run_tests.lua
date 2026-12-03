@@ -1691,10 +1691,17 @@ do
   ok("Sunny Tea: +33 healing (food and drink, one row); Sage's Tea +44", sunny.row == "food" and sunny.stats.healing == 33
     and named("Sage's Tea").stats.healing == 44)
   ok("Lobster Stew gives spell damage, which doesn't heal: not listed", named("Lobster Stew") == nil)
-  ok("Elixir of the Owl: +25 intellect and 2% crit; the Whale and Sages: +25 spirit and 2% crit",
-    owl.row == "elixir" and owl.stats.int == 25 and owl.stats.crit == 2 and whale.stats.spirit == 25 and whale.stats.crit == 2
-    and sages.stats.spirit == 25)
-  ok("... the Whale is Sages again: kept to see you have it, not listed twice", whale.hidden ~= sages.hidden)
+  -- a Forever raid consumables guide (Dec 2026): the crit elixirs' stat is overridden by class buffs, and
+  -- their crit doesn't stack between them
+  ok("Owl, Whale and Sages: only their 2% crit, in one crit elixir row",
+    owl.row == "elixirCrit" and owl.stats.crit == 2 and not owl.stats.int and whale.row == "elixirCrit"
+    and not whale.stats.spirit and not sages.stats.spirit and sages.stats.crit == 2)
+  ok("... all listed (the same crit: get the cheapest)",
+    not owl.hidden and not whale.hidden and not sages.hidden and not named("Elixir of the Mongoose").hidden)
+  ok("an intellect or spirit elixir alone gives nothing over the class buffs: not listed",
+    named("Elixir of Greater Intellect") == nil and named("Elixir of Greater Spirit") == nil)
+  ok("healing and MP5 elixirs: their own rows (they stack)",
+    named("Greater Cleric's Elixir").row == "elixirHeal" and named("Greater Mageblood Elixir").row == "elixirMp5")
   ok("holiday food (Toasted Smorc) and the Hyjal-only flasks aren't counted",
     named("Toasted Smorc") == nil and named("Flask of Natural Aggression") == nil)
   local juice = named("Blessed Sunfruit Juice")
@@ -1703,19 +1710,24 @@ do
   ok("Brilliant Wizard Oil: +36 healing and 1% spell crit", named("Brilliant Wizard Oil").stats.healing == 36
     and named("Brilliant Wizard Oil").stats.crit == 1)
   -- what you have on: a shared Well Fed buff told apart by its amount, an oil by its enchant
-  local act = CR.Active(C, { { id = sunny.aura, amount = 33 }, { id = owl.aura } }, named("Brilliant Mana Oil").aura)
-  ok("what you have on: Sunny Tea by its amount, the Owl, Brilliant Mana Oil by its enchant",
-    act.food == sunny and act.elixir == owl and act.oil and act.oil.name == "Brilliant Mana Oil")
+  local mage = named("Greater Mageblood Elixir")
+  local act = CR.Active(C, { { id = sunny.aura, amount = 33 }, { id = owl.aura }, { id = mage.aura } }, named("Brilliant Mana Oil").aura)
+  ok("what you have on: Sunny Tea by its amount, the Owl and Mageblood both, Brilliant Mana Oil by its enchant",
+    act.food == sunny and act.elixirCrit == owl and act.elixirMp5 == mage and act.oil and act.oil.name == "Brilliant Mana Oil")
   local act2 = CR.Active(C, { { id = sunny.aura } })
   ok("... and with no amount to read, the strongest drink of that buff", act2.food and act2.food.name == "Sage's Tea")
-  -- in place of the one you have on: one elixir at a time
+  -- in place of the one of its row you have on
   local diff = CR.Diff(named("Sage's Tea"), act)
   ok("Sage's Tea over Sunny Tea: +11 healing", diff.healing == 11)
   local sd = CR.Diff(sages, act)
-  ok("Elixir of Sages in place of the Owl: +25 spirit, -25 intellect, the same crit", sd.spirit == 25 and sd.int == -25 and sd.crit == 0)
-  ok("one row each: flask, elixir, food or drink, weapon oil (no scrolls, Zanza or stout)",
-    table.concat(C.rows, ",") == "flask,elixir,food,oil" and named("Spirit of Zanza") == nil
-    and named("Kreeg's Stout Beatdown") == nil and named("Scroll of Spirit IV") == nil)
+  ok("Elixir of Sages in place of the Owl: nothing changes", sd.spirit == 0 and sd.int == 0 and sd.crit == 0)
+  local cd = CR.Diff(named("Greater Cleric's Elixir"), act)
+  ok("Greater Cleric's Elixir with the Mageblood on: +40 healing, the MP5 kept", cd.healing == 40 and cd.mp5 == 0)
+  ok("rows: flask, three elixirs, food or drink, rum or stout, Zanza, weapon oil (no scrolls)",
+    table.concat(C.rows, ",") == "flask,elixirHeal,elixirMp5,elixirCrit,food,rum,zanza,oil"
+    and named("Spirit of Zanza").row == "zanza" and named("Gizzard Gum").stats.spirit == 25
+    and named("Kreeg's Stout Beatdown").row == "rum" and named("Kreeg's Stout Beatdown").stats.int == -5
+    and named("Scroll of Spirit IV") == nil)
   -- the ranking on a level-60 Holy priest
   local inp = E.copy(E.DEFAULTS)
   inp.settings.rules = E.RULES; inp.settings.known = nil; inp.settings.fightLength = 120; inp.settings.shadowSpiritBuff = false
@@ -1734,11 +1746,12 @@ do
     rows[row.row] = row.items
     for i = 2, #row.items do if row.items[i].d > row.items[i - 1].d + 1e-9 then bad[#bad + 1] = row.row end end
   end
-  ok("level 60: six rows, each best first (" .. table.concat(bad, ", ") .. ")", #r.rows == 6 and #bad == 0)
+  ok("level 60: ten rows, each best first (" .. table.concat(bad, ", ") .. ")", #r.rows == 10 and #bad == 0)
   ok(string.format("flask: Distilled Wisdom first, worth %.1f HPS", rows.flask[1].d),
     rows.flask[1].it.name == "Flask of Distilled Wisdom" and rows.flask[1].d > 5)
-  ok("Elixir of the Owl, Sage's Tea and Brilliant Mana Oil lead their rows (" .. rows.elixir[1].it.name .. ")",
-    rows.elixir[1].it.name == "Elixir of the Owl" and rows.food[1].it.name == "Sage's Tea"
+  ok("Greater Cleric's, Greater Mageblood, Sage's Tea, Spirit of Zanza and Brilliant Mana Oil lead their rows",
+    rows.elixirHeal[1].it.name == "Greater Cleric's Elixir" and rows.elixirMp5[1].it.name == "Greater Mageblood Elixir"
+    and rows.food[1].it.name == "Sage's Tea" and rows.zanza[1].it.name == "Spirit of Zanza"
     and rows.oil[1].it.name == "Brilliant Mana Oil")
   ok(string.format("potions: Major Mana Potion worth %.1f HPS, and in your list", (function()
       for _, e in ipairs(rows.potion) do if e.it.name == "Major Mana Potion" then return e.d end end return 0 end)()),
@@ -1749,8 +1762,8 @@ do
     auras = { { id = named("Greater Cleric's Elixir").aura } } })
   local first
   local cleric0, cleric
-  for _, e in ipairs(rows.elixir) do if e.it.name == "Greater Cleric's Elixir" then cleric0 = e end end
-  for _, row in ipairs(r2.rows) do if row.row == "elixir" then for _, e in ipairs(row.items) do
+  for _, e in ipairs(rows.elixirHeal) do if e.it.name == "Greater Cleric's Elixir" then cleric0 = e end end
+  for _, row in ipairs(r2.rows) do if row.row == "elixirHeal" then for _, e in ipairs(row.items) do
     if e.it.name == "Greater Cleric's Elixir" then cleric = e end end end end
   ok(string.format("with Greater Cleric's Elixir on: ticked, worth %.1f HPS (as without it on: %.1f)", cleric.d, cleric0.d),
     cleric.worn and math.abs(cleric.d - cleric0.d) < 0.5)

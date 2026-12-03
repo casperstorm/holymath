@@ -1,6 +1,6 @@
 --[[ Holy Math - Models/ConsumableData.lua  (GENERATED - do not edit by hand)
      Made by tools/gen_consumable_data.py from wowsims/forever, commit 57df2a7a5a2bb085bfce15890a33d655bb7fd66f 2026-11-23.
-     The flasks, elixirs, scrolls, food, drinks, weapon oils and other buffs a healing priest or paladin gets
+     The flasks, elixirs, food, drinks, weapon oils and other buffs a healing priest or paladin gets
      something from in WoW: Forever, each in the row of what doesn't stack with it. What another item
      of its row beats in every stat at the same or a lower level is hidden (kept to see you have it).
      Potions and runes
@@ -12,7 +12,7 @@ local _, ns = ...
 local D = {
   source = "wowsims/forever 57df2a7a5a2bb085bfce15890a33d655bb7fd66f 2026-11-23",
   -- the rows, in order: one of each can be up at once
-  rows = { "flask", "elixir", "food", "oil" },
+  rows = { "flask", "elixirHeal", "elixirMp5", "elixirCrit", "food", "rum", "zanza", "oil" },
   -- id, name, required level, row, then healing, intellect, spirit, MP5, spell crit %, maximum mana, the
   -- buff's spell id (an oil: its weapon enchant's id) for seeing which one you have, and for food and
   -- drink the buff's amount (many
@@ -20,29 +20,19 @@ local D = {
   -- who can use it (1 priests, 2 paladins, 3 both)
   items = {
     {13511,"Flask of Distilled Wisdom",50,"flask",0,0,0,0,0,2000,17627,0,0,0,3},
-    {250330,"Minor Cleric's Elixir",5,"elixir",10,0,0,0,0,0,1250922,0,0,0,3},
-    {250339,"Minor Mageblood Elixir",5,"elixir",0,0,0,3,0,0,1250942,0,0,0,3},
-    {250344,"Elixir of Minor Spirit",5,"elixir",0,0,3,0,0,0,1250974,0,0,0,3},
-    {3383,"Elixir of Wisdom",10,"elixir",0,3,0,0,0,0,3166,0,0,0,3},
-    {250331,"Lesser Cleric's Elixir",25,"elixir",20,0,0,0,0,0,1250924,0,0,0,3},
-    {250340,"Lesser Mageblood Elixir",25,"elixir",0,0,0,6,0,0,1250944,0,0,0,3},
-    {250345,"Elixir of Lesser Spirit",25,"elixir",0,0,6,0,0,0,1250976,0,0,0,3},
-    {250353,"Elixir of Lesser Intellect",25,"elixir",0,6,0,0,0,0,1250988,0,0,0,3},
-    {9179,"Elixir of Greater Intellect",37,"elixir",0,25,0,0,0,0,11396,0,0,0,3},
-    {13447,"Elixir of the Sages",38,"elixir",0,18,18,0,0,0,17535,0,0,0,3},
-    {20007,"Mageblood Elixir",40,"elixir",0,0,0,12,0,0,24363,0,0,0,3},
-    {250332,"Cleric's Elixir",45,"elixir",30,0,0,0,0,0,1250925,0,0,0,3},
-    {250346,"Elixir of Spirit",45,"elixir",0,0,10,0,0,0,1250978,0,0,1,3},
-    {250354,"Elixir of Intellect",45,"elixir",0,10,0,0,0,0,1250989,0,0,1,3},
-    {13452,"Elixir of the Mongoose",46,"elixir",0,0,0,0,2,0,17538,0,0,0,3},
-    {250328,"Elixir of Cunning",55,"elixir",0,25,0,0,0,0,1250918,0,0,1,3},
-    {250333,"Greater Cleric's Elixir",55,"elixir",40,0,0,0,0,0,1250926,0,0,0,3},
-    {250337,"Elixir of the Owl",55,"elixir",0,25,0,0,2,0,1250940,0,0,0,3},
-    {250338,"Elixir of Sages",55,"elixir",0,0,25,0,2,0,1250941,0,0,0,3},
-    {250341,"Greater Mageblood Elixir",55,"elixir",0,0,0,20,0,0,1250948,0,0,0,3},
-    {250347,"Elixir of Greater Spirit",55,"elixir",0,0,18,0,0,0,1250979,0,0,1,3},
-    {250348,"Elixir of the Whale",55,"elixir",0,0,25,0,2,0,1250981,0,0,1,3},
-    {250351,"Elixir of the Grizzly",55,"elixir",0,0,0,0,2,0,1250986,0,0,1,3},
+    {250330,"Minor Cleric's Elixir",5,"elixirHeal",10,0,0,0,0,0,1250922,0,0,0,3},
+    {250331,"Lesser Cleric's Elixir",25,"elixirHeal",20,0,0,0,0,0,1250924,0,0,0,3},
+    {250332,"Cleric's Elixir",45,"elixirHeal",30,0,0,0,0,0,1250925,0,0,0,3},
+    {250333,"Greater Cleric's Elixir",55,"elixirHeal",40,0,0,0,0,0,1250926,0,0,0,3},
+    {250339,"Minor Mageblood Elixir",5,"elixirMp5",0,0,0,3,0,0,1250942,0,0,0,3},
+    {250340,"Lesser Mageblood Elixir",25,"elixirMp5",0,0,0,6,0,0,1250944,0,0,0,3},
+    {20007,"Mageblood Elixir",40,"elixirMp5",0,0,0,12,0,0,24363,0,0,0,3},
+    {250341,"Greater Mageblood Elixir",55,"elixirMp5",0,0,0,20,0,0,1250948,0,0,0,3},
+    {13452,"Elixir of the Mongoose",46,"elixirCrit",0,0,0,0,2,0,17538,0,0,0,3},
+    {250337,"Elixir of the Owl",55,"elixirCrit",0,0,0,0,2,0,1250940,0,0,0,3},
+    {250338,"Elixir of Sages",55,"elixirCrit",0,0,0,0,2,0,1250941,0,0,0,3},
+    {250348,"Elixir of the Whale",55,"elixirCrit",0,0,0,0,2,0,1250981,0,0,0,3},
+    {250351,"Elixir of the Grizzly",55,"elixirCrit",0,0,0,0,2,0,1250986,0,0,0,3},
     {1082,"Redridge Goulash",5,"food",0,3,0,0,0,0,1248421,3,0,0,3},
     {2683,"Crab Cake",5,"food",0,3,0,0,0,0,1248421,3,0,1,3},
     {7806,"Lollipop",5,"food",0,0,2,0,0,0,19705,0,0,1,3},
@@ -80,6 +70,10 @@ local D = {
     {250066,"Soaring Pamplona",45,"food",0,20,0,0,0,0,1248421,20,0,0,3},
     {250067,"Bat Hachee",45,"food",0,20,0,0,0,0,1248421,20,0,1,3},
     {250075,"Prehistoric Pulled Raptor",45,"food",0,20,0,0,0,0,1248421,20,0,1,3},
+    {18284,"Kreeg's Stout Beatdown",1,"rum",0,-5,25,0,0,0,22790,0,0,0,3},
+    {8423,"Cerebral Cortex Compound",1,"zanza",0,25,0,0,0,0,10692,0,0,0,3},
+    {8424,"Gizzard Gum",1,"zanza",0,0,25,0,0,0,10693,0,0,0,3},
+    {20079,"Spirit of Zanza",55,"zanza",0,0,50,0,0,0,24382,0,0,0,3},
     {20744,"Minor Wizard Oil",5,"oil",8,0,0,0,0,0,2623,0,0,0,3},
     {20745,"Minor Mana Oil",20,"oil",10,0,0,5,0,0,2624,0,0,0,3},
     {20746,"Lesser Wizard Oil",30,"oil",16,0,0,0,0,0,2626,0,0,0,3},

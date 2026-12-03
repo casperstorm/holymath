@@ -8,12 +8,13 @@ casts and the group of consumables it can't be used together with. This script r
 
 It keeps every flask, elixir, food, drink and weapon oil a healing priest gets something from
 (healing, intellect, spirit, MP5, spell crit, maximum mana), each in the row of the things that
-don't stack with it (one flask, one elixir, one food or drink, one weapon oil). What another item of its row beats in every stat at the same or a lower level is
+don't stack with it (one flask; one healing, one MP5 and one crit elixir; one food or drink; one rum or
+stout; one Zanza buff; one weapon oil). What another item of its row beats in every stat at the same or a lower level is
 kept only to see that you have it (hidden): the tab doesn't list it. Potions and runes aren't here: the model has them (E.POTIONS in Models/Priest.lua).
 
 Left out: holiday items, stats only in some zones (the Hyjal flasks), what a drink gives while you
-sit (you can't heal then), scrolls (they don't stack with Arcane Intellect or Divine Spirit), and
-the odd buffs a raid healer doesn't plan on (Zanza's and the Blasted Lands', Kreeg's Stout).
+sit (you can't heal then), and the intellect and spirit of scrolls and elixirs: they are in the
+stat buff groups (wowsims' 29/3 and 29/4) that Arcane Intellect and Divine Spirit override in a raid.
 
 Usage (run from the HolyMath folder):
     python3 -I tools/gen_consumable_data.py /some/where/forever > Models/ConsumableData.lua
@@ -45,10 +46,14 @@ def class_mask(allow):
 STAT = {3: "int", 4: "healing", 13: "spirit", 30: "mana", 31: "mp5"}
 SPELL_CRIT_PSEUDO = 15
 
-# The rows: one of each can be up at once. One elixir at a time (what players see in Forever; wowsims
-# would let elixirs of different stats stack); a flask besides (Forever lets them stack, method.gg).
-# One Well Fed buff at a time, from a food or a drink (a tea or smoothie).
-ROW_ORDER = ["flask", "elixir", "food", "oil"]
+# The rows: one of each can be up at once, as a Forever raid consumables guide has it (Discord, Dec 2026):
+# a flask; elixirs of different kinds stack (healing, MP5), but the crit of Owl, Sages, Whale, Grizzly
+# and Mongoose doesn't stack between them (one crit elixir) and their stat is overridden by the class
+# buffs; one Well Fed buff, from a food or a drink (a tea or smoothie); a rum or stout (wowsims' "Rum"
+# group); one Zanza buff (the Blasted Lands' gum and compound, Spirit of Zanza); a weapon oil.
+ROW_ORDER = ["flask", "elixirHeal", "elixirMp5", "elixirCrit", "food", "rum", "zanza", "oil"]
+# an elixir's row by its wowsims buff group
+ELIXIR_ROW = {"135/126": "elixirHeal", "85/0": "elixirMp5"}
 
 # --- the spell rows: an elixir's crit, a food's Well Fed buff (for seeing which one you have) ---
 spell_src = open(os.path.join(root, "sim/core/spelldata/spells_auto_gen.go")).read()
@@ -122,7 +127,15 @@ for c in d["consumables"]:
             # Spirit, which you have as a priest), so in a group it adds nothing
             row = None
         elif t == 11:
-            row = "elixir"
+            g = c.get("groupKey") or ""
+            if g.startswith("29/"):
+                # a stat elixir: the class buffs override its stat; only its crit counts
+                st = {"crit": st["crit"]} if st.get("crit") else {}
+                row = "elixirCrit"
+            else:
+                row = ELIXIR_ROW.get(g)
+        elif t == 7 and c.get("groupKey") in ("Rum", "Zanza"):
+            row = c["groupKey"].lower()
         elif t == 3:
             st.pop("mp5", None)                        # a drink's mana comes while you sit
             st.pop("mana", None)
@@ -149,6 +162,8 @@ def beats(a, b):
     if any(a["stats"].get(k, 0) < b["stats"].get(k, 0) for k in KEYS):
         return False
     same = all(a["stats"].get(k, 0) == b["stats"].get(k, 0) for k in KEYS)
+    if same and a["row"] == "elixirCrit":
+        return False                                  # the same 2% crit: all shown, get the cheapest
     return not same or (a["lvl"], a["id"]) < (b["lvl"], b["id"])
 
 
@@ -245,7 +260,7 @@ out = []
 w = out.append
 w("--[[ Holy Math - Models/ConsumableData.lua  (GENERATED - do not edit by hand)")
 w("     Made by tools/gen_consumable_data.py from wowsims/forever, commit " + commit + ".")
-w("     The flasks, elixirs, scrolls, food, drinks, weapon oils and other buffs a healing priest or paladin gets")
+w("     The flasks, elixirs, food, drinks, weapon oils and other buffs a healing priest or paladin gets")
 w("     something from in WoW: Forever, each in the row of what doesn't stack with it. What another item")
 w("     of its row beats in every stat at the same or a lower level is hidden (kept to see you have it).")
 w("     Potions and runes")

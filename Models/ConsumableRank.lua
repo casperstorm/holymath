@@ -1,5 +1,5 @@
 --[[ Holy Math - Models/ConsumableRank.lua
-     The Consumables tab's numbers: for each row (one flask, one elixir, one food or drink, one
+     The Consumables tab's numbers: for each row (one flask, one elixir of each kind, one food or drink, one
      weapon oil: Models/ConsumableData.lua), what each item you can use at your level adds to
      your healing per second, best first. Through the whole fight model (E.ConsumableCompare),
      with your stats as the game shows them, so what you have on is in them already: an item

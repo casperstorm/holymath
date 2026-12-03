@@ -1,5 +1,13 @@
 # Holy Math
 
+## 2.3.0
+
+- **Consumables tab, as a Forever raid consumables guide has it:**
+  - Elixirs of different kinds stack, so healing (Cleric's), MP5 (Mageblood) and crit elixirs each get their own row.
+  - The crit elixirs (Owl, Sages, Whale, Grizzly, Mongoose) count only their 2% crit, because class buffs override their intellect or spirit. Their crit doesn't stack, so they share one row; get the cheapest.
+  - Intellect and spirit elixirs on their own add nothing over Arcane Intellect and Divine Spirit, so they're no longer listed.
+  - New rows: rum or stout (Kreeg's Stout Beatdown) and Zanza buffs (Spirit of Zanza, Cerebral Cortex Compound, Gizzard Gum).
+
 ## 2.2.1
 
 - Battlegrounds such as Alterac Valley: the game hides your stats there even out of combat. Holy Math now keeps your last read from outside, as it does in combat, instead of showing "Could not read". If it has no read yet, it says the game hides them and reads again when they show.
