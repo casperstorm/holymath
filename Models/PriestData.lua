@@ -1,5 +1,5 @@
 --[[ Holy Math - Models/PriestData.lua  (GENERATED - do not edit by hand)
-     Made by tools/gen_priest_data.py from wowsims/forever, commit 07648faf129cd82f99f4dd9e63b015f59f8ec811 2026-11-22.
+     Made by tools/gen_priest_data.py from wowsims/forever, commit 71ed493ea2a572dcdbdafc5f9d1a90cc8f5b96fe 2026-12-03.
      The numbers are the game"s own spell data as wowsims extracted it from the Forever client.
 
      Per rank, for ONE cast on ONE target: bp = base heal at the rank"s base level bl,
@@ -20,7 +20,7 @@
 
 local _, ns = ...
 local D = {
-  source = "wowsims/forever 07648faf129cd82f99f4dd9e63b015f59f8ec811 2026-11-22",
+  source = "wowsims/forever 71ed493ea2a572dcdbdafc5f9d1a90cc8f5b96fe 2026-12-03",
   regen = { base = 6.25, perSpirit = 0.125 },  -- mana per second from spirit: base + spirit x perSpirit
   critPerInt60 = 0.0168,  -- spell crit (percent) per point of intellect at level 60
   spells = {

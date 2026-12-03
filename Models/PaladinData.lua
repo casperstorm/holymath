@@ -1,5 +1,5 @@
 --[[ Holy Math - Models/PaladinData.lua  (GENERATED - do not edit by hand)
-     Made by tools/gen_paladin_data.py from wowsims/forever, commit 57df2a7a5a2bb085bfce15890a33d655bb7fd66f 2026-11-23.
+     Made by tools/gen_paladin_data.py from wowsims/forever, commit 71ed493ea2a572dcdbdafc5f9d1a90cc8f5b96fe 2026-12-03.
      The numbers are the game's own spell data as wowsims extracted it from the Forever client.
 
      Per rank, for ONE cast on ONE target: bp = base heal at the rank's base level bl,
@@ -20,7 +20,7 @@
 
 local _, ns = ...
 local D = {
-  source = "wowsims/forever 57df2a7a5a2bb085bfce15890a33d655bb7fd66f 2026-11-23",
+  source = "wowsims/forever 71ed493ea2a572dcdbdafc5f9d1a90cc8f5b96fe 2026-12-03",
   regen = { base = 6.25, perSpirit = 0.125 },  -- mana per second from spirit: base + spirit x perSpirit
   critPerInt60 = 0.0167,  -- spell crit (percent) per point of intellect at level 60
   baseMana60 = 1512,  -- base mana at level 60 (Oath of Light and Divine Favor cost a share of it)
@@ -59,7 +59,7 @@ local D = {
   timing = {  -- seconds: cd = its own cooldown, dur = how long it lasts
     SHOCK = { cd = 10 },
     VIGIL = { cd = 6, dur = 30 },
-    OATH = { dur = 300 },
+    OATH = { dur = 3600 },
     FAVOR = { cd = 120 },
     INFUSION = { dur = 15 },
   },

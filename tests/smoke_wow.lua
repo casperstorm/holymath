@@ -432,6 +432,11 @@ do
   items[#items + 1] = { name = "Beastbond Robe", lines = { "Soulbound", "Chest", "78 Armor", "+16 Intellect", "+16 Spirit",
     "Equip: Your spells pierce 5 Magical Resistance.", "Durability 80 / 80", "Requires Level 50" } }
   EXPECT["Beastbond Robe"] = { int = 16, spirit = 16 }
+  -- the 3 Dec screenshot: a percent with a decimal ("1.0%" was read as nothing)
+  items[#items + 1] = { name = "Eye of the Beast", lines = { "Soulbound", "Unique-Equipped", "Trinket",
+    "Equip: Improves your chance to get a Critical Strike with Spells by 1.0%.",
+    "Use: Increases your Spell Hit chance by 7% for 20 sec. (5 Min Cooldown)" } }
+  EXPECT["Eye of the Beast"] = { crit = 1, hasUse = true }
   for _, it in ipairs(items) do
     local got, want = ns.Game.StatsFromLines(it.lines), EXPECT[it.name]
     local same = want ~= nil

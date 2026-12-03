@@ -456,10 +456,11 @@ local PATTERNS = {
   { "^%+(%d+) spell power", "healing" },
   { "(%d+) mana per 5 sec", "mp5" },
   { "(%d+) mana every 5 sec", "mp5" },
-  { "critical strike with spells by (%d+)%%", "crit" },
-  { "critical strike with holy spells by (%d+)%%", "crit" },
-  { "spell critical strike chance by (%d+)%%", "crit" },
-  { "casting speed by (%d+)%%", "haste" },
+  -- percents come as "1%" or, since Forever's 2026-12 patch, "1.0%"
+  { "critical strike with spells by (%d+%.?%d*)%%", "crit" },
+  { "critical strike with holy spells by (%d+%.?%d*)%%", "crit" },
+  { "spell critical strike chance by (%d+%.?%d*)%%", "crit" },
+  { "casting speed by (%d+%.?%d*)%%", "haste" },
 }
 
 local scanTip

@@ -14,7 +14,7 @@ kept only to see that you have it (hidden): the tab doesn't list it. Potions and
 
 Left out: holiday items, stats only in some zones (the Hyjal flasks), what a drink gives while you
 sit (you can't heal then), and the intellect and spirit of scrolls and elixirs: they are in the
-stat buff groups (wowsims' 29/3 and 29/4) that Arcane Intellect and Divine Spirit override in a raid.
+stat buffs that Arcane Intellect and Divine Spirit override in a raid.
 
 Usage (run from the HolyMath folder):
     python3 -I tools/gen_consumable_data.py /some/where/forever > Models/ConsumableData.lua
@@ -128,8 +128,9 @@ for c in d["consumables"]:
             row = None
         elif t == 11:
             g = c.get("groupKey") or ""
-            if g.startswith("29/"):
-                # a stat elixir: the class buffs override its stat; only its crit counts
+            if g.startswith("29/") or c.get("groupName") == "Critical Strike":
+                # a stat elixir (wowsims groups the crit ones as "Critical Strike", 290/0, since
+                # 2026-11-23): the class buffs override its stat; only its crit counts
                 st = {"crit": st["crit"]} if st.get("crit") else {}
                 row = "elixirCrit"
             else:

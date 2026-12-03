@@ -1,5 +1,5 @@
 --[[ Holy Math - Models/ConsumableData.lua  (GENERATED - do not edit by hand)
-     Made by tools/gen_consumable_data.py from wowsims/forever, commit 57df2a7a5a2bb085bfce15890a33d655bb7fd66f 2026-11-23.
+     Made by tools/gen_consumable_data.py from wowsims/forever, commit 71ed493ea2a572dcdbdafc5f9d1a90cc8f5b96fe 2026-12-03.
      The flasks, elixirs, food, drinks, weapon oils and other buffs a healing priest or paladin gets
      something from in WoW: Forever, each in the row of what doesn't stack with it. What another item
      of its row beats in every stat at the same or a lower level is hidden (kept to see you have it).
@@ -10,7 +10,7 @@
 
 local _, ns = ...
 local D = {
-  source = "wowsims/forever 57df2a7a5a2bb085bfce15890a33d655bb7fd66f 2026-11-23",
+  source = "wowsims/forever 71ed493ea2a572dcdbdafc5f9d1a90cc8f5b96fe 2026-12-03",
   -- the rows, in order: one of each can be up at once
   rows = { "flask", "elixirHeal", "elixirMp5", "elixirCrit", "food", "rum", "zanza", "oil" },
   -- id, name, required level, row, then healing, intellect, spirit, MP5, spell crit %, maximum mana, the
@@ -65,11 +65,13 @@ local D = {
     {249875,"Spicy Smoothie",35,"food",0,0,15,0,0,0,1249926,15,0,0,3},
     {250076,"Raptor Rouladen",35,"food",0,15,0,0,0,0,1248421,15,0,1,3},
     {16971,"Clamlette Surprise",40,"food",0,0,12,0,0,0,19710,0,0,1,3},
+    {13813,"Blessed Sunfruit Juice",45,"food",0,0,10,0,0,0,18140,0,0,1,3},
     {249870,"Sage's Tea",45,"food",44,0,0,0,0,0,1249927,44,0,0,3},
     {249876,"Wicked Smoothie",45,"food",0,0,20,0,0,0,1249926,20,0,0,3},
     {250066,"Soaring Pamplona",45,"food",0,20,0,0,0,0,1248421,20,0,0,3},
     {250067,"Bat Hachee",45,"food",0,20,0,0,0,0,1248421,20,0,1,3},
     {250075,"Prehistoric Pulled Raptor",45,"food",0,20,0,0,0,0,1248421,20,0,1,3},
+    {19318,"Bottled Alterac Spring Water",55,"food",0,0,10,0,0,0,23698,0,0,1,3},
     {18284,"Kreeg's Stout Beatdown",1,"rum",0,-5,25,0,0,0,22790,0,0,0,3},
     {8423,"Cerebral Cortex Compound",1,"zanza",0,25,0,0,0,0,10692,0,0,0,3},
     {8424,"Gizzard Gum",1,"zanza",0,0,25,0,0,0,10693,0,0,0,3},

@@ -464,8 +464,8 @@ end
 -- Mana for the fight: your pool, regen, potions, Mana Tide, less what Oath of Light and
 -- Divine Favor cost (a share of base mana each).
 ---------------------------------------------------------------------------
--- Oath of Light lasts an hour in the game (its tooltip, in a level 42 paladin's /hm dump,
--- 2026-11-25); wowsims' data says 5 minutes. It outlasts the fight, so a fight pays its share.
+-- Oath of Light lasts an hour (its tooltip, in a level 42 paladin's /hm dump, 2026-11-25, and
+-- wowsims' data since 2026-12). It outlasts the fight, so a fight pays its share.
 local OATH_DUR = 3600
 function E.OathCasts(fl, t, set)
   if not t.oath or (set.oathShare or 0) <= 0 or (set.rules or E.RULES).freeOath then return 0 end

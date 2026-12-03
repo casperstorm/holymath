@@ -1,5 +1,12 @@
 # Holy Math
 
+## 2.3.1
+
+- **Crit written as "1.0%" is read again.** Since Forever's December patch, item tooltips can write crit with a decimal ("by 1.0%"). Holy Math only read whole numbers, so items such as Eye of the Beast counted their crit as nothing.
+- **Game data updated to Forever's December patch** (wowsims, with hotfixes to 3 Dec). Priest spells and the stats of existing gear are unchanged; the gear list follows which items are out now.
+- **The crit elixirs are back on the Consumables tab.** wowsims now puts Owl, Sages, Whale, Grizzly and Mongoose in their own crit group, which had dropped them from the "Crit elixir" row.
+- Blessed Sunfruit Juice and Bottled Alterac Spring Water now count their +10 spirit.
+
 ## 2.3.0
 
 - **Consumables tab, as a Forever raid consumables guide has it:**
