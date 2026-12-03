@@ -1809,6 +1809,8 @@ function O.Refresh(force)
     local why = not S and "No data yet."
       or S.st.invalid and InCombatLockdown and InCombatLockdown()
         and "Your stats can't be read in combat. Holy Math fills them in when the fight ends."
+      or S.st.invalid and S.info.how.secret
+        and "The game hides your stats here (as in a battleground). Holy Math fills them in when it shows them again."
       or S.st.invalid and ("|cffff5050Could not read:|r " .. table.concat(S.info.how.missing, ", "))
       or "No model at your level yet: no healing spell to fill the fight is known."
     O.hpsNote:SetText(why)
@@ -1816,7 +1818,7 @@ function O.Refresh(force)
   else
     O.hps:SetText(string.format("%d HPS", w.base.ehps + 0.5))
     O.hpsNote:SetText(string.format("after overheal  -  %d before, in a %d s fight", w.base.hps + 0.5,
-      S.input.settings.fightLength or 0))
+      S.input.settings.fightLength or 0) .. (S.held and "  -  your stats from before (hidden here)" or ""))
     local h = w.healing ~= 0 and w.healing or 1
     local NOTE = { MP5 = "mana back every 5 seconds", Intellect = "a bigger mana pool, and crit",
       -- (short enough for one line in the note column)

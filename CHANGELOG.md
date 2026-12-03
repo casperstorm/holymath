@@ -1,5 +1,9 @@
 # Holy Math
 
+## 2.2.1
+
+- Battlegrounds such as Alterac Valley: the game hides your stats there even out of combat. Holy Math now keeps your last read from outside, as it does in combat, instead of showing "Could not read". If it has no read yet, it says the game hides them and reads again when they show.
+
 ## 2.2.0
 
 **Your gear's effects now count everywhere.** Trinket effects and weapon enchant procs were only counted in their own tooltips and the Consumables tab. Now your HPS and stat values include them too, on average over your fight.

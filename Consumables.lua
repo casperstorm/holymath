@@ -531,6 +531,8 @@ function O.FillConsumables()
   if not (S and S.weights) then
     O.consNote:SetText((InCombatLockdown and InCombatLockdown() and S and S.st and S.st.invalid)
       and "Your stats can't be read in combat; this fills in when the fight ends."
+      or (S and S.st and S.st.invalid and S.info.how.secret)
+      and "The game hides your stats here (as in a battleground); this fills in when it shows them again."
       or "No model yet (see the Stats tab).")
     for _, r in ipairs(O.consRows) do r:Hide() end
     return

@@ -293,22 +293,31 @@ end
 -- numbers are shown (better nothing than a confident wrong number).
 function G.ReadStats(talentRanks)
   local how = { missing = {} }
-  local function need(label, v, fallback)
-    if v == nil then how.missing[#how.missing + 1] = label; return fallback end
+  -- why a read failed (saved by /hm dump): "secret" (the game hides it, as in combat) or "empty"
+  local function why(label, raw)
+    how.missing[#how.missing + 1] = label
+    how.why = how.why or {}
+    local secret = raw ~= nil and issecretvalue and issecretvalue(raw)
+    how.why[label] = secret and "secret" or (raw == nil and "empty" or type(raw))
+    if secret then how.secret = true end
+  end
+  local function need(label, raw, fallback)
+    local v = num(raw)
+    if v == nil then why(label, raw); return fallback end
     return v
   end
-  local st = { level = need("UnitLevel", num(safe(UnitLevel, "player")), 60), critMulti = 1.5 }
-  st.healing = need("GetSpellBonusHealing", num(safe(GetSpellBonusHealing)))
-  st.spelldamage = need("GetSpellBonusDamage", num(safe(GetSpellBonusDamage, 2)), 0)
-  st.int = need("UnitStat intellect", num(select(2, safe(UnitStat, "player", 4))), 0)
-  st.spirit = need("UnitStat spirit", num(select(2, safe(UnitStat, "player", 5))), 0)
-  st.manaPool = need("UnitPowerMax mana", num(safe(UnitPowerMax, "player", 0)))
+  local st = { level = need("UnitLevel", safe(UnitLevel, "player"), 60), critMulti = 1.5 }
+  st.healing = need("GetSpellBonusHealing", (safe(GetSpellBonusHealing)))
+  st.spelldamage = need("GetSpellBonusDamage", (safe(GetSpellBonusDamage, 2)), 0)
+  st.int = need("UnitStat intellect", (select(2, safe(UnitStat, "player", 4))), 0)
+  st.spirit = need("UnitStat spirit", (select(2, safe(UnitStat, "player", 5))), 0)
+  st.manaPool = need("UnitPowerMax mana", (safe(UnitPowerMax, "player", 0)))
 
   -- Crit: the client's Holy crit. Holy Specialization adds crit to Holy spells
   -- only; if the client's Holy number is higher than Shadow's by exactly that
   -- talent, it's already counted, otherwise we add it ourselves.
   local hs, school, other, label = E.CritTalent(talentRanks)
-  local holy = need("GetSpellCritChance", num(safe(GetSpellCritChance, school)), 0)
+  local holy = need("GetSpellCritChance", (safe(GetSpellCritChance, school)), 0)
   local shadow = num(safe(GetSpellCritChance, other)) or holy
   local included = hs > 0 and (holy - shadow) >= hs - 0.05
   st.crit = holy / 100 + ((hs > 0 and not included) and hs * 0.01 or 0)
@@ -325,10 +334,10 @@ function G.ReadStats(talentRanks)
   -- Regen (client, per second). Read from the 20 Nov dump: BOTH numbers include
   -- mp5 (gear 11 + Warchief's Blessing 10 = 21 = the casting number with no
   -- Meditation). So: base = spirit + mp5, casting = share x spirit + mp5.
-  local base, casting = safe(GetManaRegen)
-  base, casting = num(base), num(casting)
+  local rawBase, rawCasting = safe(GetManaRegen)
+  local base, casting = num(rawBase), num(rawCasting)
   if base == nil or casting == nil then
-    how.missing[#how.missing + 1] = "GetManaRegen"
+    why("GetManaRegen", base == nil and rawBase or rawCasting)
     st.invalid = true
     base, casting = base or 0, casting or 0
   end

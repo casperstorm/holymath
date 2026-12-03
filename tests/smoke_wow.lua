@@ -1642,6 +1642,42 @@ do
   db.settings.groupHits = 5; ns.MarkDirty()
 end
 
+-- Stats hidden out of combat (secret values, as in Alterac Valley): the last good read is kept
+do
+  local secret = setmetatable({}, { __eq = function() error("compared a secret") end,
+                                    __add = function() error("added a secret") end })
+  local realSecret, realHeal, realStat = issecretvalue, GetSpellBonusHealing, UnitStat
+  ns.MarkDirty()
+  local good = ns.State()
+  expect(good and not good.st.invalid and good.weights, "a good read first")
+  issecretvalue = function(v) return v ~= nil and rawequal(v, secret) end
+  GetSpellBonusHealing = function() return secret end
+  UnitStat = function(u, i) return secret, secret end
+  ns.MarkDirty()
+  local S = ns.State()
+  expect(S == good and S.held, "hidden stats: the last good read is kept")
+  printed = {}
+  SlashCmdList.HOLYMATH("show")
+  local said = table.concat(printed, "\n")
+  expect(said:find("hides your stats here") and said:find("Model:") and not said:find("Could not read"),
+    "/hm show: numbers from the last read, and why")
+  -- no good read yet (logged in there): says why, not "could not read", and reads again
+  local held = S
+  S.st.invalid = true      -- as if that read was never good
+  ns.MarkDirty()
+  S = ns.State()
+  expect(S ~= held and S.st.invalid and S.info.how.secret, "no good read: the hidden one is shown as hidden")
+  expect(S.info.how.why and S.info.how.why.GetSpellBonusHealing == "secret", "the dump says why: secret")
+  local O = ns.Options
+  SlashCmdList.HOLYMATH("")
+  expect(O.hpsNote:GetText():find("hides your stats here"), "the window says the game hides them, not \"could not read\"")
+  O.frame:Hide()
+  issecretvalue, GetSpellBonusHealing, UnitStat = realSecret, realHeal, realStat
+  ns.MarkDirty()
+  S = ns.State()
+  expect(not S.st.invalid and not S.held, "shown again: a fresh read")
+end
+
 -- The window closes in combat: close button, /hm and Esc
 do
   local O = ns.Options

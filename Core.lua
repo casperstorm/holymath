@@ -264,13 +264,39 @@ local function Rebuild()
   dirty = false
 end
 
+-- The game can hide your stats out of combat too (secret values: seen in Alterac Valley,
+-- 3 Dec 2026). Then the last good read is kept, as in combat (state.held), and with none
+-- yet it reads again a few times, in case they were hidden for only a moment.
+local retries, lastTry = 0, nil
 function ns.State(force)
-  if (dirty or force or not state) and not (InCombatLockdown and InCombatLockdown() and state) then
+  local inCombat = InCombatLockdown and InCombatLockdown()
+  local now = GetTime and GetTime() or 0
+  -- a read that came back empty out of combat: tried again (at most once a second)
+  local stale = state and state.st.invalid and not inCombat and (not lastTry or now - lastTry >= 1)
+  if (dirty or force or not state or stale) and not (inCombat and state) then
+    local prev = state
+    lastTry = now
     local ok, err = pcall(Rebuild)
     if not ok then
       ns.LogError("rebuild", err)
       if not ns.reportedError then ns.reportedError = true; say("could not read your stats (%s). /hm dump saves details.", tostring(err)) end
       dirty = false
+    end
+    if state and state ~= prev and state.st.invalid and state.info.how.secret then
+      if prev and not prev.st.invalid then
+        state = prev
+        state.held = true
+      elseif not inCombat and retries < 10 and not ns.retryTimer and C_Timer and C_Timer.After then
+        retries, ns.retryTimer = retries + 1, true
+        C_Timer.After(2, function()
+          ns.retryTimer = nil
+          ns.MarkDirty()
+          local O = ns.Options
+          if O and O.frame and O.frame:IsShown() then O.Refresh(true) end
+        end)
+      end
+    elseif state and not state.st.invalid then
+      retries = 0
     end
   end
   return state
@@ -478,9 +504,13 @@ local function Summary()
     st.healing, st.int, st.spirit, st.crit * 100, st.mp5, st.manaPool, st.oocRegen, st.combatRegen))
   local note = E.WornNote and E.WornNote(S)
   if note then print("  " .. note) end
-  if #S.info.how.missing > 0 then
+  if S.held then
+    print("  The game hides your stats here (as in a battleground); these are from your last read.")
+  elseif #S.info.how.missing > 0 then
     if InCombatLockdown and InCombatLockdown() then
       print("  Your stats can't be read in combat; Holy Math fills them in when the fight ends.")
+    elseif S.info.how.secret then
+      print("  The game hides your stats here (as in a battleground); Holy Math fills them in when it shows them again.")
     else
       print("  |cffff5050Could not read:|r " .. table.concat(S.info.how.missing, ", "))
     end
