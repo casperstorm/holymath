@@ -55,6 +55,16 @@ local function newFrame(name)
     function t:Hide() self.shown = false end
     return t
   end
+  -- a line (the game's line object): where it runs is kept, to check the graph's lines
+  function f:CreateLine()
+    local l = { shown = true }
+    for _, m in ipairs({ "SetThickness", "SetColorTexture", "SetDrawLayer" }) do l[m] = noop end
+    function l:SetStartPoint(_, _, x, y) self.x1, self.y1 = x, y end
+    function l:SetEndPoint(_, _, x, y) self.x2, self.y2 = x, y end
+    function l:Show() self.shown = true end
+    function l:Hide() self.shown = false end
+    return l
+  end
   frames[#frames + 1] = f
   if name then _G[name] = f end
   return f
@@ -1893,13 +1903,19 @@ do
     if slot == 16 then return "|cff0070dd|Hitem:1016:8216:0:0:0:0:0:0:60:0:0:0:0|h[Mace]|h|r" end       -- Insight
     return realInv(u, slot)
   end
-  local vdd = O.controls.consView
-  expect(vdd, "a Show choice at the top")
-  HolyMathDB.consumables.view = "enchants"; O.consKey = nil; O.FillConsumables()
+  local realInvE = GetInventoryItemLink
+  -- the Enchants tab: its own tab, beside Consumables, the window taller for it
+  local tabNames = {}
+  for _, t in ipairs(O.tabs) do tabNames[#tabNames + 1] = t.text or (t.label and t.label.text) or "?" end
+  O.ShowTab("enchants"); O.consKey = nil; O.FillConsumables()
+  expect(O.tab == "enchants" and #O.tabs == 4 and O.panes.enchants.shown and not O.panes.settings.shown,
+    "an Enchants tab of its own (" .. table.concat(tabNames, ", ") .. ")")
   local er = O.consResult
-  expect(er and er.view == "enchants" and O.consRows[1].def.name == "Head" and O.consRows[11].def.name == "Shield"
-    and not O.consRows[12].shown, "Show Enchants: 11 slot rows, head to shield")
-  local function erow(n) for _, row in ipairs(O.consRows) do if row.shown and row.def.name == n then return row end end end
+  expect(er and er.view == "enchants" and #O.enchRows == 11 and O.enchRows[1].def.name == "Head" and O.enchRows[1].shown
+    and O.enchRows[10].def.name == "Off hand" and O.enchRows[10].shown and not O.enchRows[11].shown and not O.consRows[1].shown,
+    "Show Enchants: a slot row each in one column, head to off hand; no Shield for a priest (the Consumables rows hidden)")
+  expect(#O.enchRows[1].icons == 3, "... the best three enchants a slot")
+  local function erow(n) for _, row in ipairs(O.enchRows) do if row.shown and row.def.name == n then return row end end end
   local wr = erow("Wrist")
   local healing, spirit
   for _, b2 in ipairs(wr.icons) do
@@ -1919,10 +1935,77 @@ do
   expect(table.concat(GameTooltip.lines, " "):find("On your item now") and table.concat(GameTooltip.lines, " "):find("Insight: 35%%"),
     "... its tooltip: what it gives you, and how its proc counts")
   wp.icons[1].scripts.OnLeave(wp.icons[1])
+  expect(wp.value.text == "on your item", "... and the row says it's the one on your item")
+  -- the graph: the weapon's enchants as your spirit changes, Insight's line climbing
+  local g = O.consGraph
+  expect(g.shown and wp.sel.shown and g.title.text:find("^Weapon enchants") and O.curve and O.curve.row == "weapon",
+    "the graph: the weapon's enchants first (" .. tostring(g.title.text) .. ")")
+  local ins
+  for i, s2 in ipairs(g.series or {}) do if s2.it.proc == "insight" then ins = i end end
+  local first, last = ins and g.lines[ins][1], ins and g.lines[ins][#O.curve.xs - 1]
+  expect(ins and first.shown and last.shown and last.y2 > first.y1,
+    "... a line for Insight, climbing with spirit")
+  expect(g.leg[ins].text.text:find("Insight") and g.leg[ins].text.text:find("now") and g.youText.text:find("^You %("),
+    "... its legend: what it adds now and where it's the best (" .. tostring(g.leg[ins].text.text) .. "); you marked")
+  local all = true
+  for i = 1, #g.series do for k = 1, #O.curve.xs - 1 do
+    local l = g.lines[i][k]
+    if not (l.y1 >= -0.01 and l.y2 >= -0.01 and l.x2 > l.x1) then all = false end
+  end end
+  expect(all, "... every line inside the plot, left to right")
+  expect(#g.series == 3 and not g.leg[3].text.text:find("^$"), "... three enchants at most, as each row shows")
+  local labels = 0
+  for _, fs in pairs(g.xText) do if fs.text and fs.text ~= "" then labels = labels + 1 end end
+  expect(O.curve.xs[#O.curve.xs] >= 1000 and labels >= 3 and labels <= 6,
+    "... spirit up to " .. O.curve.xs[#O.curve.xs] .. ", " .. labels .. " numbers under it")
+  -- hovering the graph: each enchant at that spirit, best first
+  g.plot.scripts.OnEnter(g.plot)
+  O.GraphTipAt(500)
+  local gt = table.concat(GameTooltip.lines, " | ")
+  expect(gt:find("500 spirit") and gt:find("%(best%)") and gt:find("Insight") and g.hover.shown,
+    "hovering the graph: a tooltip with each enchant at that spirit (" .. gt .. ")")
+  g.plot.scripts.OnLeave(g.plot)
+  expect(not g.hover.shown and not g.hovering, "... gone when the mouse leaves")
+  -- the whole row picks the slot, the icons still their own
+  expect(wr.hit and wp.icons[1].scripts.OnEnter, "a row is a button under its icons")
+  wr.hit.scripts.OnClick(wr.hit)
+  expect(g.title.text:find("^Wrist enchants") and wr.sel.shown and not wp.sel.shown and O.curve.row == "wrist"
+    and HolyMathDB.consumables.graphRow == "wrist", "clicking a slot puts it on the graph (" .. tostring(g.title.text) .. ")")
+  O.SelectGraphRow("weapon")
+  -- the weapon rows follow what you hold
+  local realInstant = C_Item.GetItemInfoInstant
+  local held = {}
+  C_Item.GetItemInfoInstant = function(link)
+    local id = tonumber(link:match("item:(%d+)"))
+    if held[id] then return id, "Weapon", "", held[id], 0, 2, 0 end
+    return realInstant(link)
+  end
+  local function shownRows()
+    local t = {}
+    for _, row in ipairs(O.enchRows) do if row.shown and ({ weapon = 1, twohand = 1, offhand = 1, shield = 1 })[row.def.key] then t[#t + 1] = row.def.name end end
+    return table.concat(t, ",")
+  end
+  held[1016] = "INVTYPE_2HWEAPON"; O.consKey = nil; O.FillConsumables()
+  expect(shownRows() == "Two-hand" and g.title.text:find("^Two%-hand"),
+    "a two-hander: only the Two-hand row, and it's on the graph (" .. shownRows() .. ")")
+  held[1016] = "INVTYPE_WEAPON"; O.consKey = nil; O.FillConsumables()
+  expect(shownRows() == "Weapon,Off hand" and g.title.text:find("^Weapon"), "a one-hander: Weapon and Off hand (" .. shownRows() .. ")")
+  UnitClass = function() return "Paladin", "PALADIN" end
+  expect(O.EnchantRowsShown().shield and O.EnchantRowsShown().offhand, "... a paladin with nothing in the off hand: Shield too")
+  GetInventoryItemLink = function(u, slot)
+    if slot == 17 then return "|cff0070dd|Hitem:1017:0:0:0:0:0:0:0:60:0:0:0:0|h[Shield]|h|r" end
+    return realInvE(u, slot)
+  end
+  held[1017] = "INVTYPE_SHIELD"
+  expect(O.EnchantRowsShown().shield and not O.EnchantRowsShown().offhand, "... with a shield: Shield, not Off hand")
+  UnitClass = function() return "Priest", "PRIEST" end
+  GetInventoryItemLink = realInvE
+  C_Item.GetItemInfoInstant = realInstant
+  O.consKey = nil; O.FillConsumables()
   GetInventoryItemLink = realInv
-  HolyMathDB.consumables.view = "consumables"; O.consKey = nil; O.FillConsumables()
-  expect(O.consResult.view == "consumables" and O.consRows[1].def.name == "Flask" and not O.consRows[11].shown,
-    "... and back to Consumables")
+  O.ShowTab("consumables"); O.consKey = nil; O.FillConsumables()
+  expect(O.consResult.view == "consumables" and O.consRows[1].def.name == "Flask" and not O.consRows[11].shown
+    and not O.enchRows[1].shown and not g.shown, "... and back to Consumables (no slot rows, no graph)")
 
   -- the bag tooltips' item key: a worn item's random suffix is matched with it
   local GD = ns.GearData
@@ -2014,9 +2097,8 @@ do
   O.ShowTab("consumables")
   O.consKey = nil; O.FillConsumables()
   expect(O.consResult and O.consRows[1].def.name == "Flask", "paladin: the Consumables tab fills")
-  HolyMathDB.consumables.view = "enchants"; O.consKey = nil; O.FillConsumables()
+  O.ShowTab("enchants"); O.consKey = nil; O.FillConsumables()
   expect(O.consResult and O.consResult.view == "enchants", "paladin: ... and its enchants")
-  HolyMathDB.consumables.view = "consumables"
   O.ShowTab("settings")
   printed = {}
   SlashCmdList.HOLYMATH("show")

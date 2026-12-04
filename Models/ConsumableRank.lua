@@ -58,10 +58,11 @@ function CR.Diff(it, active)
   return diff, cur
 end
 
--- Every row's list, best first: { row = key, items = { { it, d, pct, worn } ... } }, and the
--- potion and rune rows. args: E, D, S (the addon state: st, input, rotation), auras, oil,
+-- Every row's list, best first: { row = key, items = { { it, d, pct, worn, over } ... } }, and
+-- the potion and rune rows. args: E, D, S (the addon state: st, input, rotation), auras, oil,
 -- yield (called between model runs, or nil). An item you have on: d is what it gives you
--- (against none of its row), worn true.
+-- (against none of its row), worn true; the rest: d in its place. over: against none of its
+-- row, which orders the list (one that beats yours comes before it).
 function CR.Rank(a)
   local E, D, S = a.E, a.D, a.S
   local yield = a.yield or function() end
@@ -78,27 +79,26 @@ function CR.Rank(a)
   end
   for _, row in ipairs(D.rows) do
     local list = {}
+    local cur = active[row]
+    local curD, curPct = 0, 0
+    if cur then curD, curPct = worth(row) end
     for _, it in ipairs(D.byRow[row] or {}) do
       if it.lvl <= level and it.prof == 0 then
-        local cur = active[row]
         if cur and cur.id == it.id then
-          local d, pct = worth(row)
-          list[#list + 1] = { it = it, d = d, pct = pct, worn = true }
+          list[#list + 1] = { it = it, d = curD, pct = curPct, worn = true, over = curD }
         else
           local d, pct = E.ConsumableCompare(S.rotation, S.st, S.input, (CR.Diff(it, active)), base)
-          list[#list + 1] = { it = it, d = d or 0, pct = pct or 0 }
+          list[#list + 1] = { it = it, d = d or 0, pct = pct or 0, over = (d or 0) + curD }
         end
         yield()
       end
     end
     -- the one you have on is shown too, even when you couldn't pick it now (a level-1 sweet)
-    local cur = active[row]
     if cur and (cur.hidden or cur.lvl > level or cur.prof ~= 0) then
-      local d, pct = worth(row)
-      list[#list + 1] = { it = cur, d = d, pct = pct, worn = true }
+      list[#list + 1] = { it = cur, d = curD, pct = curPct, worn = true, over = curD }
     end
     table.sort(list, function(x, y)
-      if math.abs(x.d - y.d) > 1e-6 then return x.d > y.d end
+      if math.abs(x.over - y.over) > 1e-6 then return x.over > y.over end
       return x.it.lvl > y.it.lvl
     end)
     out.rows[#out.rows + 1] = { row = row, items = list }
@@ -178,8 +178,10 @@ function CR.ActiveEnchants(D, ids)
   return out
 end
 
--- Every enchant row, best first: { row, items = { { it, d, pct, worn } ... } }.
--- args: E, D, S, ids ({ [slot] = enchant id }), yield.
+-- Every enchant row, best first: { row, items = { { it, d, pct, worn, over } ... } }. d: what it
+-- adds in place of the one on your item there (the one on it: what that one gives you); over:
+-- what it gives over no enchant, which orders the row (so one that beats yours comes before it).
+-- args: E, D, S, ids ({ [slot] = enchant id }), yield; only: one row's key (that row alone).
 function CR.RankEnchants(a)
   local E, D, S = a.E, a.D, a.S
   local yield = a.yield or function() end
@@ -200,6 +202,7 @@ function CR.RankEnchants(a)
   end
   local function compare(diff, input) return E.ConsumableCompare(S.rotation, S.st, input or S.input, diff, base) or 0 end
   for _, row in ipairs(D.enchantRows or {}) do
+   if not a.only or a.only == row then
     local list = {}
     local cur = active[row]
     -- what the one on now gives you: its stats are in yours (take them off), its proc isn't
@@ -217,25 +220,127 @@ function CR.RankEnchants(a)
         curProc = compare(effective({ stats = {}, proc = cur.proc }))
       end
     end
+    -- what the one on now gives you (none: nothing; one that gives no healing: nothing)
+    local curWorth = 0
+    if cur and not cur.unknown then curWorth = (cur.proc and not inp) and curProc or -compare(curOff, inp) end
     for _, e in ipairs(D.enchantByRow and D.enchantByRow[row] or {}) do
       if cur and cur.id == e.id then
-        local d = (cur.proc and not inp) and curProc or -compare(curOff, inp)
-        list[#list + 1] = { it = e, d = d, pct = d / math.max(1, base.ehps - d), worn = true }
+        local d = curWorth
+        list[#list + 1] = { it = e, d = d, pct = d / math.max(1, base.ehps - d), worn = true, over = d }
       else
         local diff = {}
         for k, v in pairs(curOff) do diff[k] = v end
         for k, v in pairs(effective(e)) do diff[k] = (diff[k] or 0) + v end
         local d = compare(diff, inp) - curProc
-        list[#list + 1] = { it = e, d = d, pct = d / math.max(1, base.ehps) }
+        list[#list + 1] = { it = e, d = d, pct = d / math.max(1, base.ehps), over = d + curWorth }
       end
       yield()
     end
     table.sort(list, function(x, y)
-      if math.abs(x.d - y.d) > 1e-6 then return x.d > y.d end
+      if math.abs(x.over - y.over) > 1e-6 then return x.over > y.over end
       return x.it.id < y.it.id
     end)
     if #list > 0 then out.rows[#out.rows + 1] = { row = row, items = list } end
+   end
   end
+  return out
+end
+
+-- The spirit the Enchants graph runs along: as on your character sheet, less Insight's
+-- average (Insight on your weapon, Core.lua).
+function CR.CurveSpirit(st) return (st.spirit or 0) - (st.insightSpirit or 0) end
+
+-- The spirit values the graph is worked out at, in steps of 50: from 150 under yours (never
+-- under 0) to 1000, or 150 over yours past that.
+function CR.CurveXs(spirit)
+  local lo = math.max(0, math.floor((spirit - 150) / 50 + 0.5) * 50)
+  local hi = math.max(1000, math.ceil((spirit + 150) / 50) * 50)
+  local xs = {}
+  for x = lo, hi, 50 do xs[#xs + 1] = x end
+  return xs
+end
+
+-- One enchant row as your spirit changes: at each spirit in xs (CR.CurveSpirit's kind),
+-- what each enchant there gives over no enchant (CR.RankEnchants' over), so the lines
+-- cross where one overtakes another, whichever is on your item.
+-- Only spirit moves; your playstyle stays the one Holy Math counts you as.
+-- args: E, D, S, ids, row, xs, yield. Returns { row, xs, now = your spirit, series =
+-- { { it = enchant, ys = { HPS at each x } } ... } } (the row's enchants, best at your spirit first).
+function CR.EnchantCurve(a)
+  local E, S = a.E, a.S
+  local m = E.Multipliers(S.input)
+  local share = S.input.insightShare or 0
+  local now = CR.CurveSpirit(S.st)
+  local out = { row = a.row, xs = a.xs, now = now, series = {} }
+  local byId = {}
+  for i, x in ipairs(a.xs) do
+    -- gear spirit to add: each point is m.spirit on the sheet, and with Insight on your
+    -- weapon that much more on average (E.StatDelta), which Insight's own part follows
+    local n = (x - now) / math.max(0.01, m.spirit)
+    local st = E.copy(S.st)
+    for k, v in pairs(E.StatDelta(S.input, "spirit")) do st[k] = (st[k] or 0) + v * n end
+    if st.wornProc and st.wornProc.insight and share > 0 then
+      st.wornProc.insight.spirit = (st.wornProc.insight.spirit or 0) + n * share
+      st.insightSpirit = (st.insightSpirit or 0) + n * share * m.spirit
+    end
+    local r = CR.RankEnchants({ E = E, D = a.D, S = { st = st, input = S.input, rotation = S.rotation },
+                                ids = a.ids, only = a.row, yield = a.yield })
+    for _, e in ipairs(r and r.rows[1] and r.rows[1].items or {}) do
+      local s = byId[e.it.id]
+      if not s then s = { it = e.it, ys = {} }; byId[e.it.id] = s; out.series[#out.series + 1] = s end
+      s.ys[i] = e.over
+    end
+  end
+  -- best at your spirit first
+  local function at(s)
+    for i = 1, #a.xs - 1 do
+      local x1, x2 = a.xs[i], a.xs[i + 1]
+      if now >= x1 and now <= x2 and s.ys[i] and s.ys[i + 1] then
+        return s.ys[i] + (s.ys[i + 1] - s.ys[i]) * (now - x1) / (x2 - x1)
+      end
+    end
+    return s.ys[1] or 0
+  end
+  table.sort(out.series, function(x, y) return at(x) > at(y) end)
+  return out
+end
+
+-- Where along the curve each enchant is the best: { [enchant id] = { { from, to } ... } },
+-- the spirit where one takes over from another found between the points (straight lines
+-- between them, as the graph draws), to the nearest point of spirit.
+function CR.BestRanges(curve)
+  local xs, series = curve.xs, curve.series
+  local out = {}
+  if #xs < 2 or #series == 0 then return out end
+  local function val(s, x)
+    for i = 1, #xs - 1 do
+      if x <= xs[i + 1] or i == #xs - 1 then
+        local y1, y2 = s.ys[i] or 0, s.ys[i + 1] or 0
+        return y1 + (y2 - y1) * (x - xs[i]) / (xs[i + 1] - xs[i])
+      end
+    end
+  end
+  local cur, from
+  for x = xs[1], xs[#xs], 5 do
+    -- the best here (a tie keeps the one that was)
+    local best, bv = cur, cur and val(cur, x)
+    for _, s in ipairs(series) do
+      local v = val(s, x)
+      if not bv or v > bv + 1e-9 then best, bv = s, v end
+    end
+    if best ~= cur then
+      local at = x
+      if cur then
+        -- where the two cross, in the last 5 (the points are 50 apart, so both are straight there)
+        local d0, d1 = val(best, x - 5) - val(cur, x - 5), val(best, x) - val(cur, x)
+        if d1 > d0 then at = math.floor(x - 5 + 5 * math.max(0, math.min(1, -d0 / (d1 - d0))) + 0.5) end
+        table.insert(out[cur.it.id], { from = from, to = at })
+      end
+      cur, from = best, at
+      out[cur.it.id] = out[cur.it.id] or {}
+    end
+  end
+  table.insert(out[cur.it.id], { from = from, to = xs[#xs] })
   return out
 end
 

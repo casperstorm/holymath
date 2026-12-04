@@ -351,19 +351,22 @@ local function Cell(parent, x, y, w, justify, font)
   return fs
 end
 
-local TABS = { { key = "settings", text = "Stats" }, { key = "consumables", text = "Consumables" },
-               { key = "math", text = "Math" } }
+local TABS = { { key = "settings", text = "Stats" }, { key = "enchants", text = "Enchants" },
+               { key = "consumables", text = "Consumables" }, { key = "math", text = "Math" } }
 
 function O.ShowTab(key)
   O.tab = key
   if O.frame and O.frame.SetWidth then O.frame:SetWidth(MATH_WIDTH) end   -- every tab as wide (Stats as Consumables and Math)
   if O.frame and O.frame.SetHeight then
-    O.frame:SetHeight(key == "consumables" and CONS_HEIGHT or key == "settings" and SETTINGS_HEIGHT or HEIGHT)
+    O.frame:SetHeight((key == "consumables" or key == "enchants") and (O.ConsHeight and O.ConsHeight() or CONS_HEIGHT)
+      or key == "settings" and SETTINGS_HEIGHT or HEIGHT)
   end
   for _, f in pairs(O.panels or {}) do f:Hide() end
+  -- Enchants and Consumables share a pane: hide every other pane, then show this tab's
+  for _, t in ipairs(TABS) do if t.key ~= key then O.panes[t.key]:Hide() end end
   for i, t in ipairs(TABS) do
     local pane, tab = O.panes[t.key], O.tabs[i]
-    if t.key == key then pane:Show() else pane:Hide() end
+    if t.key == key then pane:Show() end
     if tab.isBlizzard then
       if t.key == key and PanelTemplates_SelectTab then pcall(PanelTemplates_SelectTab, tab)
       elseif t.key ~= key and PanelTemplates_DeselectTab then pcall(PanelTemplates_DeselectTab, tab) end
@@ -1492,6 +1495,7 @@ local function Build()
   if ui and ui.point then p:ClearAllPoints(); p:SetPoint(ui.point, UIParent, ui.rel or ui.point, ui.x or 0, ui.y or 0) end
 
   O.panes = { settings = Pane(p), consumables = Pane(p), math = Pane(p) }
+  O.panes.enchants = O.panes.consumables     -- the Enchants tab draws on the Consumables tab's pane
   local frame = p
   p = O.panes.settings
 
@@ -1844,7 +1848,7 @@ function O.Refresh(force)
     end
   end
   if O.mathRows then O.FillMath(S) end
-  if O.FillConsumables and O.tab == "consumables" then
+  if O.FillConsumables and (O.tab == "consumables" or O.tab == "enchants") then
     local ok, err = pcall(O.FillConsumables)
     if not ok and ns.LogError then ns.LogError("consumables", err) end
   end

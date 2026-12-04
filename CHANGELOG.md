@@ -1,5 +1,13 @@
 # Holy Math
 
+## 2.4.0
+
+- **New Enchants tab**, beside Consumables (no more Show switch):
+  - A row per slot with its three best enchants, and what the best adds over the enchant on your item.
+  - The weapon rows follow what you hold: a two-hander shows Two-hand; a one-hander shows Weapon and your off hand. Priests no longer see a Shield row.
+  - A graph of the slot you click, from 150 below your spirit up to 1000: each enchant's healing per second as your spirit changes, with where each one is the best. For example, when Insight overtakes Revelation or Mighty Healing Power. Hover it to see each enchant at that spirit.
+- **Fixed the order when you already have something on.** An enchant or consumable you had on was listed first even when another was better. With Revelation on your weapon, it came before Insight although Insight adds more. Both tabs now rank by what each gives over none, and still show the gain over yours.
+
 ## 2.3.1
 
 - **Crit written as "1.0%" is read again.** Since Forever's December patch, item tooltips can write crit with a decimal ("by 1.0%"). Holy Math only read whole numbers, so items such as Eye of the Beast counted their crit as nothing.

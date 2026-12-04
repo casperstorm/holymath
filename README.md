@@ -41,7 +41,9 @@ Click the minimap button (or type `/hm`) to open the window. Right-click the but
 
 **Paladins** are new. The numbers follow wowsims' paladin code and reproduce DoubleZug's paladin sheet, and a level 42 Holy Paladin's spells, talents and tooltips matched in game. Where the sheet and wowsims differ, Holy Math takes the sheet. Players checked two of those: Holy Power makes a crit heal 175% (wowsims: 225%), and Illumination gives mana back once per Light's Vigil. Oath of Light's bonus is scaled by each rank's coefficient, as DoubleZug's sheet has it (wowsims gives every rank the full bonus); that one isn't checked in game yet: Holy Light rank 1 on the Oath's target against someone else settles it.
 
-**Consumables tab:** one row for each thing you can have at once, best first. Your active buffs are already in your stats, so each item is counted in place of the one you have on. A gold tick marks what you have on (or the potion in your list), a white tick what's in your bags. Switch **Show** to **Enchants** for the best enchant per slot, counted over the enchant on your item. Right-click any icon for its Wowhead link.
+**Consumables tab:** one row for each thing you can have at once, best first. Your active buffs are already in your stats, so each item is counted in place of the one you have on. A gold tick marks what you have on (or the potion in your list), a white tick what's in your bags. Right-click any icon for its Wowhead link.
+
+**Enchants tab:** a row per slot with its three best enchants, counted over the enchant on your item; the weapon rows follow what you hold. Beside it, a graph of the slot you click as your spirit changes (up to 1000), with where each enchant is the best. Hover it for each enchant at that spirit.
 
 **Profiles** (top right): keep several sets of settings, such as a short and a long fight, and switch between them.
 

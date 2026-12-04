@@ -1744,7 +1744,7 @@ do
   local rows, bad = {}, {}
   for _, row in ipairs(r.rows) do
     rows[row.row] = row.items
-    for i = 2, #row.items do if row.items[i].d > row.items[i - 1].d + 1e-9 then bad[#bad + 1] = row.row end end
+    for i = 2, #row.items do if (row.items[i].over or row.items[i].d) > (row.items[i - 1].over or row.items[i - 1].d) + 1e-9 then bad[#bad + 1] = row.row end end
   end
   ok("level 60: ten rows, each best first (" .. table.concat(bad, ", ") .. ")", #r.rows == 10 and #bad == 0)
   ok(string.format("flask: Distilled Wisdom first, worth %.1f HPS", rows.flask[1].d),
@@ -1767,6 +1767,15 @@ do
     if e.it.name == "Greater Cleric's Elixir" then cleric = e end end end end
   ok(string.format("with Greater Cleric's Elixir on: ticked, worth %.1f HPS (as without it on: %.1f)", cleric.d, cleric0.d),
     cleric.worn and math.abs(cleric.d - cleric0.d) < 0.5)
+  -- a lesser one on: the better comes first all the same (rows go by what each gives over none)
+  local lesser = rows.elixirHeal[2].it
+  local st3 = E.Derive((function() local i3 = E.copy(inp); i3.gear = E.copy(inp.gear)
+    i3.gear.healing = i3.gear.healing + (lesser.stats.healing or 0); return i3 end)())
+  local r3 = CR.Rank({ E = E, D = C, S = { st = st3, input = inp, rotation = "renew" }, auras = { { id = lesser.aura } } })
+  local h3
+  for _, row in ipairs(r3.rows) do if row.row == "elixirHeal" then h3 = row.items end end
+  ok(string.format("with %s on: Greater Cleric's still first (+%.1f over it), yours second", lesser.name, h3[1].d),
+    h3[1].it.name == "Greater Cleric's Elixir" and h3[1].d > 0 and h3[2].worn and h3[2].it.id == lesser.id)
   -- a low level: nothing you can't use yet
   local inp51 = E.copy(inp); inp51.level = 51
   local r51 = CR.Rank({ E = E, D = C, S = { st = E.Derive(inp51), input = inp51, rotation = "renew" } })
@@ -1832,6 +1841,47 @@ do
   end
   ok(string.format("Superior Spirit on your bracers: ticked (%.1f), Healing Power counted over it (%.1f)", spi2.d, heal2.d),
     spi2.worn and math.abs(heal2.d - (val("wrist", "Enchant Bracer - Healing Power") - spi2.d)) < 0.6)
+  -- the Enchants graph: one row as your spirit changes
+  local S0 = { st = E.Derive(sin), input = sin, rotation = "renew" }
+  local now = CR.CurveSpirit(S0.st)
+  local xs = CR.CurveXs(now)
+  local x245, x950 = CR.CurveXs(245), CR.CurveXs(950)
+  ok(string.format("the graph's spirit: 150 under yours (%d) to 1000, steps of 50 (%d to %d)", now, xs[1], xs[#xs]),
+    xs[1] == math.floor((now - 150) / 50 + 0.5) * 50 and xs[#xs] == 1000 and xs[2] - xs[1] == 50
+    and x245[1] == 100 and #x245 == 19 and CR.CurveXs(100)[1] == 0 and x950[1] == 800 and x950[#x950] == 1100)
+  local here = CR.EnchantCurve({ E = E, D = C, S = S0, row = "weapon", xs = { now } })
+  local function ys(c, n) for _, s in ipairs(c.series) do if s.it.name == n then return s.ys end end end
+  near("... at your own spirit, each enchant as the list has it (Insight)", ys(here, "Enchant Weapon - Insight")[1], ins, 1e-6)
+  near("... (Mighty Spirit)", ys(here, "Enchant Weapon - Mighty Spirit")[1], val("weapon", "Enchant Weapon - Mighty Spirit"), 1e-6)
+  local cv = CR.EnchantCurve({ E = E, D = C, S = S0, row = "weapon", xs = xs })
+  local iy, ry = ys(cv, "Enchant Weapon - Insight"), ys(cv, "Enchant Weapon - Revelation")
+  local climbs = true
+  for i = 2, #xs do if iy[i] <= iy[i - 1] then climbs = false end end
+  ok(string.format("... Insight climbs with spirit (%.1f to %.1f); Revelation hardly moves (%.1f to %.1f)", iy[1], iy[#xs], ry[1], ry[#xs]),
+    climbs and iy[#xs] - iy[1] > 10 and math.abs(ry[#xs] - ry[1]) < 0.3 * ry[1] and #cv.series == 4 and cv.series[1].it.proc == "insight")
+  local two = CR.EnchantCurve({ E = E, D = C, S = S0, row = "twohand", xs = { now } })
+  near("... a two-hander: Mighty Healing Power as the list has it", ys(two, "Enchant 2H Weapon - Mighty Healing Power")[1],
+    val("twohand", "Enchant 2H Weapon - Mighty Healing Power"), 1e-6)
+  -- one on your item doesn't move the lines: each is over no enchant (Mighty Intellect on the weapon)
+  local cvMI = CR.EnchantCurve({ E = E, D = C, S = S0, row = "weapon", xs = xs, ids = { [16] = 2568 } })
+  local worst = 0
+  for _, n in ipairs({ "Enchant Weapon - Insight", "Enchant Weapon - Revelation", "Enchant Weapon - Mighty Spirit" }) do
+    local a1, a2 = ys(cv, n), ys(cvMI, n)
+    for i = 1, #xs do worst = math.max(worst, math.abs(a1[i] - a2[i])) end
+  end
+  ok(string.format("... the same lines with Mighty Intellect on your weapon (off by %.2f at most)", worst), worst < 0.6)
+  -- the row's order: one that beats yours comes first (Revelation on the weapon, Insight better)
+  local rv = CR.RankEnchants({ E = E, D = C, S = S0, ids = { [16] = 8217 }, only = "weapon" })
+  local w1, w2 = rv.rows[1].items[1], rv.rows[1].items[2]
+  ok(string.format("Revelation on your weapon: Insight first (+%.1f over it), then Revelation (%.1f)", w1.d, w2.d),
+    #rv.rows == 1 and w1.it.proc == "insight" and w1.d > 0 and w2.worn and w2.it.proc == "revelation" and w1.over > w2.over)
+  -- where each is the best: two straight lines crossing half way
+  local br = CR.BestRanges({ xs = { 0, 100 }, series = { { it = { id = 1 }, ys = { 0, 10 } }, { it = { id = 2 }, ys = { 5, 5 } } } })
+  ok("best ranges: the flat one up to where the rising one crosses it (50), the rising one after",
+    #br[2] == 1 and br[2][1].from == 0 and br[2][1].to == 50 and #br[1] == 1 and br[1][1].from == 50 and br[1][1].to == 100)
+  local br2 = CR.BestRanges({ xs = { 0, 100, 200 }, series = { { it = { id = 1 }, ys = { 0, 10, 0 } }, { it = { id = 2 }, ys = { 5, 5, 5 } } } })
+  ok("... one that rises and falls back: the best in the middle only (50 to 150)",
+    #br2[2] == 2 and br2[1][1].from == 50 and br2[1][1].to == 150 and br2[2][2].from == 150 and br2[2][2].to == 200)
 end
 
 print("-- Holy Paladin (Models/Paladin.lua): DoubleZug's \"Forever Paladin 1.0\" sheet under its rules, then wowsims'")
