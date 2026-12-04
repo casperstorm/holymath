@@ -1580,6 +1580,50 @@ do
   ok("Draconic Infused Emblem's proc (harmful spells only) never counts for a healer", not (emblem and emblem.fx))
   ok("no drink and no channel among the effects (Skum's Bucket, Circle of Flame)",
      not named("Skum's Bucket") or not named("Skum's Bucket").fx)
+  -- Alchemist's Stone: its equip spell (17619, A_DUMMY 20) raises what your potions give by 20%
+  -- (wowsims' consumable_potion.go); it needs Alchemy (Wowhead; wowsims' HasAlchStone)
+  do
+    local stone = named("Alchemist's Stone")
+    local f = stone and stone.fx and stone.fx[1]
+    ok("Alchemist's Stone: +20% from potions (spell 17619), Alchemy only, nothing left uncounted",
+       f and f.potion == 0.2 and f.aura == 17619 and #stone.fx == 1 and stone.prof == "Alchemy" and not stone.use
+       and stone.stats.spirit == 4)
+    -- a 3-minute fight with Major Mana Potions on their cooldown: 2 (at 15 s and 135 s) of 1,800
+    local inp = character(60, "H")
+    inp.settings.fightLength = 180
+    inp.settings.potions = { { key = "majorMana", n = E.POTION_ALL } }
+    local st0 = E.Derive(inp)
+    local plan = E.PotionPlan(st0, inp.settings)
+    near("3-min fight, Major Mana Potions: 2 potions, 3,600 mana", plan.potionMana, 3600)
+    local add = GS.Effects(stone, { fl = 180, cps = 0.6, casts = {}, oh = 0.25, potionMana = plan.potionMana })
+    near("... the stone: +720 mana over 180 s, 20 MP5", add.mp5, 20)
+    -- worn (Core.lua's st.potionBonus), the potions themselves give 20% more instead
+    local st1 = E.copy(st0); st1.potionBonus = 0.2
+    local plan1 = E.PotionPlan(st1, inp.settings)
+    ok("... worn: 2 potions of 2,160 (4,320 mana), the stone's own figure unchanged (3,600)",
+       math.abs(plan1.mana - 4320) < 1e-6 and math.abs(plan1.items[1].manaEach - 2160) < 1e-6 and plan1.potionMana == 3600)
+    -- counted once: the fight with it worn heals what the stone's MP5 adds to the fight without it
+    local t0 = E.Talents(inp.talents, inp.settings.rules, inp.settings.overrides)
+    local h0 = E.Rotation("renew", st0, t0, inp.settings).ehps
+    local h1 = E.Rotation("renew", st1, t0, inp.settings).ehps
+    local d = E.Compare("renew", st0, inp, { mp5 = add.mp5 })
+    ok(string.format("... worn, +%.2f HPS: as much as its 20 MP5 over none (%.2f), counted once", h1 - h0, d),
+       d > 0 and math.abs((h1 - h0) - d) <= 0.02 * d)
+    -- the Consumables tab's potion row: Major Mana Potions are worth their extra 720 mana more with it
+    local g0 = E.PotionGain("renew", st0, inp, "majorMana")
+    local g1 = E.PotionGain("renew", st1, inp, "majorMana")
+    ok(string.format("... Major Mana Potion's row: %.2f HPS with it, %.2f without", g1, g0),
+       math.abs((g1 - g0) - d) <= 0.05 * d)
+    -- no mana potions: nothing (a Mender's Potion gives healing power, not mana; runes aren't potions)
+    inp.settings.potions = { { key = "majorMenders", n = E.POTION_ALL }, { key = "demonicRune", n = E.POTION_ALL } }
+    local plan2 = E.PotionPlan(st1, inp.settings)
+    add = GS.Effects(stone, { fl = 180, cps = 0.6, casts = {}, oh = 0.25, potionMana = plan2.potionMana })
+    ok("... no mana potions (Mender's Potions, Demonic Runes): worth nothing, the runes' mana as it was",
+       (add.mp5 or 0) == 0 and plan2.potionMana == 0 and math.abs(plan2.mana - 2 * 1200) < 1e-6)
+    inp.settings.potions = {}
+    add = GS.Effects(stone, { fl = 180, cps = 0.6, casts = {}, oh = 0.25, potionMana = E.PotionPlan(st0, inp.settings).potionMana })
+    ok("... no potions at all: worth nothing", (add.mp5 or 0) == 0)
+  end
   -- wearing what it picks: the same pick, and no gain (the set's mana proc counts for what you wear too)
   local current, ids, gear = {}, {}, { healing = 0, int = 0, crit = 0, haste = 0, mp5 = 0, spirit = 0, spelldamage = 0 }
   for slot, it in pairs(r60.items) do

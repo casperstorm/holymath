@@ -122,6 +122,16 @@ local function Rebuild()
         " - taken out (counted over the fight)"
     end
   end
+  -- an Alchemist's Stone you wear: your potions give that share more mana in the fight
+  -- (E.PotionPlan), so its average (GS.Effects' MP5) isn't added with the effects below
+  for _, w in ipairs(worn) do
+    for _, f in ipairs(w.it.fx) do
+      if f.potion then
+        st.potionBonus = math.max(st.potionBonus or 0, f.potion)
+        info.how.potionBonus = string.format("%s: your potions give %d%% more mana in the fight", w.it.name, st.potionBonus * 100 + 0.5)
+      end
+    end
+  end
   -- a reading held back as a buff's: look again once a buff would be over, so a
   -- lasting change becomes the rank's own even if nothing else happens meanwhile
   -- (a heal kept from outside an instance has no new reading to wait for)
@@ -190,8 +200,16 @@ local function Rebuild()
       local copied = false
       local function own() if not copied then st, copied = E.copy(st), true end end
       local fx, heal, names = {}, 0, {}
+      -- the fight without its potions: a potion bonus is in them already (st.potionBonus above),
+      -- so an Alchemist's Stone adds nothing more here, and is left out of the list
+      local fxFight = {}
+      for k, v in pairs(base) do fxFight[k] = v end
+      fxFight.potions = nil
       for _, w in ipairs(worn) do
-        local a, h = ns.GearEffects(w.link, input.settings, base)
+        local only = true
+        for _, f in ipairs(w.it.fx) do if not f.potion then only = false end end
+        local a, h
+        if not only then a, h = ns.GearEffects(w.link, input.settings, fxFight) end
         if a then
           for k, v in pairs(a) do fx[k] = (fx[k] or 0) + v end
           heal = heal + (h or 0)
@@ -540,6 +558,7 @@ local function Check()
   if S.info.how.insightBuff then print("  " .. S.info.how.insightBuff) end
   if S.info.how.insight then print("  " .. S.info.how.insight) end
   if S.info.how.itemBuffs then print("  " .. S.info.how.itemBuffs) end
+  if S.info.how.potionBonus then print("  " .. S.info.how.potionBonus) end
   if S.info.how.worn then print("  " .. S.info.how.worn) end
   if S.info.how.revelation then print("  " .. S.info.how.revelation) end
   local found, missing = {}, {}

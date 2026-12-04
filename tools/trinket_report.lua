@@ -46,10 +46,11 @@ for _, s in ipairs(base.steps) do
   n = n + s.casts
 end
 local oh = inp.settings.overheal and inp.settings.overheal.FLASH or 0
-local ctx = { fl = fl, cps = n / fl, casts = casts, oh = oh, pull = pull }
+local ctx = { fl = fl, cps = n / fl, casts = casts, oh = oh, pull = pull, potionMana = base.potions and base.potions.potionMana or 0 }
 
 -- the effect in words (a trimmed copy of the Gear tab's)
 local function words(f)
+  if f.potion then return string.format("Potions give %g%% more mana (%d over the fight)", f.potion * 100, f.potion * ctx.potionMana) end
   local p = {}
   for _, k in ipairs({ "healing", "int", "spirit", "mp5", "crit" }) do if f[k] then p[#p + 1] = "+" .. f[k] .. " " .. k end end
   if f.mana then p[#p + 1] = f.mana .. " mana" end

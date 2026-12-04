@@ -556,7 +556,9 @@ do
   GameTooltip.lines = {}; GameTooltip.fpLink = nil; GameTooltip.fakeLink = "|cff0070dd|Hitem:4003:0:|h[Circle of Hope]|h|r"
   postCalls[0](GameTooltip)
   t = table.concat(GameTooltip.lines, " / ")
-  expect(#GameTooltip.lines == 2 and t:find("In place of |cff1eff00Snake Hoop|r = ", 1, true), "two of the same ring worn: one line (" .. t .. ")")
+  local _, inPlace = t:gsub("In place of", "")
+  expect(inPlace == 1 and t:find("In place of |cff1eff00Snake Hoop|r = ", 1, true) and #GameTooltip.lines == 2,
+    "two of the same ring worn: one line (" .. t .. ")")
   -- a head item: no such line
   GetInventoryItemLink = realInv
   ns.ClearVerdicts()
@@ -564,6 +566,103 @@ do
   postCalls[0](GameTooltip)
   local one = table.concat(GameTooltip.lines, " ")
   expect(not one:find("In place of") and one:find("Over what you wear"), "one-slot items say over what you wear, not which item")
+  ns.ClearVerdicts()
+end
+
+-- set bonuses: Vestments of the Virtuous (3: 8 MP5, 4: 5% a cast for 200 mana, 6: +23 healing)
+do
+  local CROWN, ROBE, SANDALS = "|Hitem:226947:0:|h", "|Hitem:226945:0:|h", "|Hitem:226952:0:|h"
+  ITEMS["|Hitem:226947:0:|h"] = { loc = "INVTYPE_HEAD", lines = { "Virtuous Crown", "+15 Intellect", "+10 Spirit",
+    "Equip: Increases healing done by spells and effects by up to 33." } }
+  ITEMS["|Hitem:226945:0:|h"] = { loc = "INVTYPE_CHEST", lines = { "Virtuous Robe", "+15 Intellect" } }
+  ITEMS["|Hitem:226952:0:|h"] = { loc = "INVTYPE_FEET", lines = { "Virtuous Sandals", "+10 Intellect" } }
+  expect(ns.ItemSetID(CROWN) == 1675 and ns.ItemSetID("|Hitem:1001:0:|h") == nil, "an item's set, from the item data")
+  -- the bonuses a change of pieces gains or loses; the mana proc as MP5 at the casts a second
+  local ch = ns.SetChanges({ [1675] = 3 }, { [1675] = 4 }, 1)
+  expect(#ch == 1 and ch[1].gained and ch[1].n == 4 and math.abs(ch[1].diff.mp5 - 50) < 1e-9,
+    "4th piece: the 200-mana proc, 5% of 1 cast a second = 50 MP5")
+  ch = ns.SetChanges({ [1675] = 6 }, { [1675] = 2 }, 0)
+  expect(#ch == 1 and not ch[1].gained and ch[1].n == 6 and ch[1].diff.healing == -23 and ch[1].diff.mp5 == -8,
+    "6 to 2 pieces: every bonus lost, named by the biggest")
+  expect(#ns.SetChanges({ [1675] = 1 }, { [1675] = 2 }, 1) == 0, "no bonus crossed: no change")
+
+  local realInv = GetInventoryItemLink
+  local worn = {}
+  GetInventoryItemLink = function(u, slot) if worn[slot] ~= nil then return worn[slot] or nil end return realInv(u, slot) end
+  local function tip(link)
+    ns.ClearVerdicts()
+    GameTooltip.lines = {}; GameTooltip.fpLink = nil; GameTooltip.fakeLink = link
+    postCalls[0](GameTooltip)
+    return table.concat(GameTooltip.lines, " / ")
+  end
+  -- the crown with no other piece on: no set line
+  local t = tip(CROWN)
+  ns.ClearVerdicts()
+  local alone = ns.ItemVerdict(CROWN)
+  expect(not t:find("Virtuous %("), "the crown alone: no set line (" .. t .. ")")
+  -- two pieces on: the crown makes three (8 MP5, worth nothing here with mana to spare: shown, in gray)
+  worn[5], worn[8] = ROBE, SANDALS
+  t = tip(CROWN)
+  expect(t:find("  Completes Vestments of the Virtuous %(3%) = |cff9d9d9d%+0%.0 HPS"),
+    "two pieces on: the crown completes the 3-piece bonus, shown even at +0.0 (" .. t .. ")")
+  -- five on: the crown makes six (+23 healing)
+  worn[10], worn[7], worn[6] = "|Hitem:226950:0:|h", "|Hitem:226946:0:|h", "|Hitem:226948:0:|h"
+  t = tip(CROWN)
+  realprint("crown, 5 pieces on ->", t)
+  ns.ClearVerdicts()
+  local six = ns.ItemVerdict(CROWN)
+  local s = six and six.sets and six.sets[1]
+  expect(s and s.gained and s.n == 6 and s.d > 0 and t:find("  Completes Vestments of the Virtuous %(6%) = |cff40ff40%+"),
+    "five pieces on: the crown completes the 6-piece bonus, in green (" .. t .. ")")
+  expect(s and math.abs(six.rows[1].d - alone.rows[1].d - s.d) < 1e-6,
+    "the set's line is in the number above it (" .. tostring(six and six.rows[1].d) .. " = " .. tostring(alone and alone.rows[1].d) .. " + " .. tostring(s and s.d) .. ")")
+  -- six on: a cowl in the crown's place breaks it
+  worn[1] = CROWN
+  t = tip("|Hitem:1002:0:|h")
+  realprint("cowl over crown ->", t)
+  expect(t:find("  Breaks Vestments of the Virtuous %(6%) = |cffff5050%-"), "a cowl over the crown breaks the 6-piece bonus, in red (" .. t .. ")")
+  -- the crown you wear: its worth holds the bonus up
+  t = tip(CROWN)
+  realprint("crown worn ->", t)
+  expect(t:find("  Equipped = ") and t:find("  Part of Vestments of the Virtuous %(6%) = |cffffffff%d"),
+    "the crown you wear: Equipped, and the bonus it holds up (" .. t .. ")")
+  -- a piece the item data doesn't have: its set from the client (GetItemInfo's 16th value)
+  ITEMS["|Hitem:9901:0:|h"] = { loc = "INVTYPE_HAND", lines = { "Odd Virtuous Gloves", "+5 Intellect" } }
+  GetItemInfo = function(link) if tostring(link):find("item:9901") then return "Odd", nil, 3, 60, 60, "Armor", "Cloth", 1, "INVTYPE_HAND", 0, 0, 4, 1, 1, 0, 1675 end end
+  expect(ns.ItemSetID("|Hitem:9901:0:|h") == 1675, "a piece not in the item data: its set from the client")
+  worn = { [5] = ROBE, [8] = SANDALS }
+  t = tip("|Hitem:9901:0:|h")
+  expect(t:find("Completes Vestments of the Virtuous %(3%)"), "... and it counts (" .. t .. ")")
+  GetItemInfo = nil
+  GetInventoryItemLink = realInv
+  ns.ClearVerdicts()
+end
+
+-- a tooltip already on screen gets the lines: shown again so it sizes to them (else the
+-- number on the right is cut off, as on Atal'ai Gloves with <Random enchantment>)
+do
+  ITEMS["|Hitem:9950:0:|h"] = { loc = "INVTYPE_HAND", lines = { "Atal'ai Gloves", "47 Armor",
+    "Equip: Increases damage done to Humanoids by magical spells and effects by up to 14.", "<Random enchantment>" } }
+  ITEMS["|Hitem:226950:0:|h"] = { loc = "INVTYPE_HAND", lines = { "Virtuous Mitts", "+12 Intellect",
+    "Equip: Increases healing done by spells and effects by up to 22." } }
+  local realInv = GetInventoryItemLink
+  GetInventoryItemLink = function(u, slot) if slot == 10 then return "|Hitem:226950:0:|h" end return realInv(u, slot) end
+  local shows, realShow = 0, GameTooltip.Show
+  GameTooltip.Show = function(self) shows = shows + 1; return realShow(self) end
+  ns.ClearVerdicts()
+  GameTooltip.shown = true
+  GameTooltip.lines = {}; GameTooltip.fpLink = nil; GameTooltip.fakeLink = "|Hitem:9950:0:|h"
+  postCalls[0](GameTooltip)
+  local t = table.concat(GameTooltip.lines, " / ")
+  expect(shows == 1 and t:find("Over what you wear = |cffff5050%-"), "a tooltip on screen is shown again after the lines go in (" .. t .. ")")
+  postCalls[0](GameTooltip)
+  expect(shows == 1, "... once: nothing added, not shown again")
+  GameTooltip.shown = false; shows = 0
+  GameTooltip.lines = {}; GameTooltip.fpLink = nil
+  postCalls[0](GameTooltip)
+  expect(shows == 0, "a tooltip not on screen yet: left for the game to show")
+  GameTooltip.Show = realShow
+  GetInventoryItemLink = realInv
   ns.ClearVerdicts()
 end
 
@@ -594,7 +693,29 @@ ns.ClearVerdicts()
 GameTooltip.lines = {}; GameTooltip.fpLink = nil; GameTooltip.fakeLink = "|Hitem:2002:0:|h"
 postCalls[0](GameTooltip)
 expect(#GameTooltip.lines == 0, "off-hand next to an equipped staff: no verdict")
+-- a one-hander while a staff is equipped: weighed against the staff, with an empty off hand
+ITEMS["|Hitem:2003:0:|h"] = { loc = "INVTYPE_WEAPON", lines = { "Lorespinner", "+6 Intellect", "+5 Spirit",
+  "Equip: Increases healing done by up to 124 and damage done by up to 41 for all magical spells and effects.",
+  "Equip: Restores 3 mana per 5 sec." } }
+ITEMS["|Hitem:2004:0:|h"] = { loc = "INVTYPE_WEAPONMAINHAND", lines = { "Mace", "+2 Intellect" } }
+ns.ClearVerdicts()
+GameTooltip.lines = {}; GameTooltip.fpLink = nil; GameTooltip.fakeLink = "|Hitem:2003:0:|h"
+postCalls[0](GameTooltip)
+local t2h = table.concat(GameTooltip.lines, " / ")
+realprint("one-hander over staff ->", t2h)
+expect(t2h:find("Holy Math|r: |cff40ff40Upgrade") and t2h:find("Over what you wear = |cff40ff40%+")
+  and t2h:find("With nothing in your off hand"), "a one-hander over a staff: an upgrade, with nothing in the off hand (" .. t2h .. ")")
+ns.ClearVerdicts()
+GameTooltip.lines = {}; GameTooltip.fpLink = nil; GameTooltip.fakeLink = "|Hitem:2004:0:|h"
+postCalls[0](GameTooltip)
+t2h = table.concat(GameTooltip.lines, " / ")
+expect(t2h:find("Downgrade") and t2h:find("Over what you wear = |cffff5050%-") and t2h:find("With nothing in your off hand"),
+  "a weak main hand over a staff: a loss (" .. t2h .. ")")
 GetInventoryItemLink = realInv
+ns.ClearVerdicts()
+GameTooltip.lines = {}; GameTooltip.fpLink = nil; GameTooltip.fakeLink = "|Hitem:2003:0:|h"
+postCalls[0](GameTooltip)
+expect(not table.concat(GameTooltip.lines, " / "):find("off hand"), "no staff on: no off-hand note")
 
 -- Insight: its buff up now comes out of what's read; on your weapon it's counted on average
 do
@@ -756,6 +877,69 @@ do
   local w = ns.ItemVerdict(SERENITY)
   expect(w and w.worth and w.worth.d > 0, "... and the one worn shows its worth")
   GetInventoryItemLink, C_UnitAuras.GetAuraDataByIndex = realInv, realAuras
+  ns.ClearVerdicts(); ns.MarkDirty(); ns.State()
+end
+
+-- Alchemist's Stone worn: your potions give 20% more mana in the fight (st.potionBonus), counted
+-- there once, not again as MP5 with your items' effects; the tooltips take it away with the stone
+do
+  local STONE, SERENITY, PLAIN = "|Hitem:13503:0:|h", "|Hitem:272439:0:|h", "|Hitem:3005:0:|h"
+  ITEMS[STONE] = { loc = "INVTYPE_TRINKET", lines = { "Alchemist's Stone", "+4 Spirit",
+    "Equip: Increases the effects that healing and mana potions have on the wearer by 20%." } }
+  ITEMS[SERENITY] = ITEMS[SERENITY] or { loc = "INVTYPE_TRINKET", lines = { "Serenity Field", "Equip: Increases healing done by spells and effects by up to 21." } }
+  ITEMS[PLAIN] = ITEMS[PLAIN] or { loc = "INVTYPE_TRINKET", lines = { "Big Trinket", "Equip: Increases healing done by spells and effects by up to 120." } }
+  local realInv = GetInventoryItemLink
+  local set = ns.db.settings
+  local oldFight, oldPots = set.fightLength, set.potions
+  set.fightLength, set.potions = 180, { { key = "majorMana", n = ns.model.POTION_ALL } }
+  local worn = {}
+  GetInventoryItemLink = function(u, slot) if worn[slot] then return worn[slot] end return realInv(u, slot) end
+  local function wear(a, b) worn[13], worn[14] = a, b; ns.ClearVerdicts(); ns.MarkDirty(); return ns.State() end
+  local function near(a, b, tol) return math.abs(a - b) <= (tol or 0.01) end
+  local S0 = wear(nil, nil)
+  local S1 = wear(STONE, nil)
+  local p0, p1 = S0.weights.base.potions, S1.weights.base.potions
+  expect(S1.st.potionBonus == 0.2 and not S0.st.potionBonus and near(p0.mana, 3600) and near(p1.mana, 4320)
+    and near(p1.potionMana, 3600) and S1.info.how.potionBonus,
+    string.format("Alchemist's Stone worn, 3-min fight: 2 Major Mana Potions give %.0f mana (%.0f without)", p1.mana, p0.mana))
+  expect(near(S1.st.mp5, S0.st.mp5) and not (S1.st.wornFx and S1.st.wornFx.mp5) and not S1.info.how.worn and not S1.st.wornAdded,
+    string.format("... and no MP5 on top for it (%.1f / %.1f)", S1.st.mp5, S0.st.mp5))
+  local d = ns.model.Compare(S0.rotation, S0.st, S0.input, { mp5 = 20 })
+  local gain = S1.weights.base.ehps - S0.weights.base.ehps
+  expect(d > 0 and near(gain, d, 0.02 * d),
+    string.format("... +%.2f HPS worn, as much as its 20 MP5 (%.2f): counted once", gain, d))
+  -- taken off again: the potions as they were
+  local S9 = wear(nil, nil)
+  expect(not S9.st.potionBonus and near(S9.weights.base.potions.mana, 3600) and not S9.info.how.potionBonus,
+    string.format("... taken off: no bonus, the potions give %.0f mana again", S9.weights.base.potions.mana))
+  S1 = wear(STONE, nil)
+  -- the Math tab with it worn: each potion's line says so
+  local potRow
+  for _, r in ipairs(ns.model.MathPage(S1)) do if r[1] == "Major Mana Potion" then potRow = r end end
+  expect(potRow and potRow[2]:find("2 x 2160", 1, true) and potRow[3] == "4320" and potRow.help:find("Alchemist's Stone: +20%", 1, true),
+    "... the Math tab: " .. (potRow and (potRow[2] .. " = " .. potRow[3] .. "; " .. potRow.help) or "no potion line"))
+  -- the tooltips: what the stone gives worn, and one trinket in place of the other the other way round
+  local w = ns.ItemVerdict(STONE)
+  local want = ns.model.Compare(S0.rotation, S0.st, S0.input, { mp5 = 20, spirit = 4 })
+  expect(w and w.worth and near(w.worth.d, want, 0.1 * want),
+    string.format("... its worth worn: %.2f HPS (4 spirit and 20 MP5 over none: %.2f)", w and w.worth and w.worth.d or -1, want))
+  -- Serenity Field in its place: the stone's 4 spirit and its 20 MP5 (the bonus) go
+  local S2 = wear(STONE, PLAIN)
+  local a = ns.ItemVerdict(SERENITY)
+  local fx = ns.GearEffectsFor(SERENITY, S2)
+  local swap = ns.model.Compare(S2.rotation, S2.st, S2.input, { healing = 21, spirit = (fx.spirit or 0) - 4, mp5 = -20 })
+  expect(a and a.over == STONE and near(a.rows[1].d, swap, 0.01 * math.max(math.abs(swap), 1)),
+    string.format("... Serenity Field in its place: %+.2f HPS, its own less the stone's 4 spirit and 20 MP5 (%+.2f)",
+      a and a.rows[1].d or 0, swap))
+  -- no mana potions in the list: nothing from it
+  set.potions = {}
+  wear(nil, nil)
+  local none = ns.ItemVerdict(STONE)
+  local spirit = ns.model.Compare(S0.rotation, ns.State().st, ns.State().input, { spirit = 4 })
+  expect(none and near(none.rows[1].d, spirit, 0.05 * math.max(spirit, 1)),
+    string.format("... no potions: worth its 4 spirit only (%.2f / %.2f)", none and none.rows[1].d or -1, spirit))
+  set.fightLength, set.potions = oldFight, oldPots
+  GetInventoryItemLink = realInv
   ns.ClearVerdicts(); ns.MarkDirty(); ns.State()
 end
 
@@ -1226,18 +1410,22 @@ do
     return table.concat(GameTooltip.lines, " / ")
   end
   local better, worse = "|Hitem:1002:0:|h", "|Hitem:3002:0:|h"
+  -- the value line ("Over what you wear = ...") on its own
+  local function over(t) return t:match("Over what you wear = ([^/]*)") or "" end
   local line = plain(itemTip(better))
-  expect(line:find("HPS %(%+[%d.]+%%%)$"), "item line shows the number and % by default (" .. line .. ")")
+  expect(over(line):find("HPS %(%+[%d.]+%%%)%s*$") and not line:find("healing"),
+    "item line shows the number and % by default, and no healing line (" .. line .. ")")
   c = O.controls.tipItemPct; c:SetChecked(false); click(c)
   line = plain(itemTip(better))
-  expect(line:find("HPS$") and not line:find("%%"), "% off: just the number (" .. line .. ")")
+  expect(over(line):find("HPS%s*$") and not line:find("%%"), "% off: just the number (" .. line .. ")")
   c:SetChecked(true); click(c)
   c = O.controls.tipItemNumber; c:SetChecked(false); click(c)
   line = plain(itemTip(better))
-  expect(line:find("= %+[%d.]+%%$") and not line:find("HPS"), "number off: just the % (" .. line .. ")")
+  expect(over(line):find("^%+[%d.]+%%%s*$") and not line:find("HPS"), "number off: just the % (" .. line .. ")")
   O.controls.tipItemPct:SetChecked(false); click(O.controls.tipItemPct)
   expect(itemTip(better) == "", "number and % both off: no line")
   c:SetChecked(true); click(c); O.controls.tipItemPct:SetChecked(true); click(O.controls.tipItemPct)
+  expect(not O.controls.tipItemHealing, "no healing-line switch")
   expect(not O.controls.tipStyles, "no playstyles to pick for item tooltips: they're for the one Holy Math counts you as")
   -- procs roll on a playstyle's own casts: Dormant Heart of the Mountain (+40
   -- healing after a Greater Heal) is worth more to Greater Heal filler than to Renew filler
@@ -1826,13 +2014,25 @@ do
   fb.scripts.OnClick(fb, "RightButton")
   StaticPopup_Show, StaticPopupDialogs = realShow, realDialogs
   expect(shown and shown.data.url == "https://www.wowhead.com/forever/item=13511", "right-click: its Wowhead page")
+  -- only the game's own link goes to chat: one we made up gets SendChatMessage blocked
   local linked
-  local realMod, realIns = IsModifiedClick, ChatEdit_InsertLink
+  local realMod, realIns, realInfo, realItem = IsModifiedClick, ChatEdit_InsertLink, GetItemInfo, Item
+  local gameLink = "|cffffffff|Hitem:13511::::::::60:::::::|h[Flask of Distilled Wisdom]|h|r"
+  local loaded, waiting = false, nil
   IsModifiedClick = function() return true end
   ChatEdit_InsertLink = function(l) linked = l; return true end
+  GetItemInfo = function(id) if loaded and id == 13511 then return "Flask of Distilled Wisdom", gameLink end end
+  Item = { CreateFromItemID = function(_, id)
+    return { ContinueOnItemLoad = function(_, fn) waiting = fn end }
+  end }
   fb.scripts.OnClick(fb, "LeftButton")
-  IsModifiedClick, ChatEdit_InsertLink = realMod, realIns
-  expect(linked and linked:find("item:13511", 1, true), "shift-click: its link in chat")
+  expect(linked == nil and waiting, "shift-click before the game has the item: no made-up link, it waits for the item")
+  loaded = true; waiting()
+  expect(linked == gameLink, "... then the game's own link goes in")
+  linked = nil
+  fb.scripts.OnClick(fb, "LeftButton")
+  expect(linked == gameLink, "shift-click: the game's link in chat")
+  IsModifiedClick, ChatEdit_InsertLink, GetItemInfo, Item = realMod, realIns, realInfo, realItem
 
   -- what you have on: an elixir, a tea (a shared Well Fed buff, told by its amount), an oil
   local realAuras, realEnchant = C_UnitAuras.GetAuraDataByIndex, GetWeaponEnchantInfo

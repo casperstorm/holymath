@@ -146,6 +146,11 @@ HEAL_FLAGS = 0x400 | 0x4000
 # (wowsims' eternalPowerHeals; Healing Touch and Healing Wave are other classes'). Several are the
 # model's spell keys with spaces between; a class casts only its own.
 PROC_ON = {1249118: "GH HL"}
+# always-on effects that raise what your potions give, which the row doesn't say (an A_DUMMY aura):
+# Alchemist's Stone (13503)'s 17619, "Increases the effects that healing and mana potions have on the
+# wearer by 20%" (wowsims, sim/common/shared/consumable_potion.go: alchemistsStoneSpellID). The share
+# is the aura's BasePoints, as a fraction. Valued in GS.Effects from the fight's mana potions.
+POTION_BONUS = {17619}
 
 
 # a heal counts only on your target (Blessed Prayer Beads, Ankh of Life: implicit target 21, a
@@ -198,6 +203,10 @@ def item_effects(it):
     out, uncounted = [], False
     for e in it.get("itemEffects") or []:
         if e.get("effectDurationMs") == -1 and not e.get("onUse") and not e.get("proc"):
+            if e["buffId"] in POTION_BONUS:
+                dummy = [x for x in spells[e["buffId"]]["effects"] if x["aura"] == "A_DUMMY"]
+                out.append(dict(potion=dummy[0]["bp"] / 100, aura=e["buffId"]))
+                continue
             if not ((e.get("scalingOptions") or {}).get("0") or {}).get("stats"):
                 uncounted = True
             continue                                    # always on: counted as the item's stats
@@ -283,10 +292,17 @@ def lua(s):
     return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+# items that need a profession wowsims' item data leaves out: Alchemist's Stone needs Alchemy
+# (Wowhead: "Requires Alchemy (275)"; wowsims' HasAlchStone, sim/core/consumes_potions.go)
+PROF_REQ = {13503: "Alchemy"}
+
+
 def prof_of(it):
     """The profession the item needs. wowsims leaves it out for every Engineering item (the game's
     tooltip says "Requires Engineering": Major Recombobulator, Rose Colored Goggles, Green Lens,
     Floppy Goggles), so an item crafted by Engineering needs Engineering."""
+    if it["id"] in PROF_REQ:
+        return PROF_REQ[it["id"]]
     if it.get("requiredProfession"):
         return PROF.get(it["requiredProfession"], "")
     if any((s.get("crafted") or {}).get("profession") == 4 for s in it.get("sources") or []):
@@ -529,7 +545,8 @@ w("  -- 4 crafted, 8 a vendor, 16 reputation, 32 PvP, 64 a world drop or no sour
 w("  -- 2 paladins, 3 both), the zones it drops in (indexes")
 w("  -- into zoneNames, or 0), and its effects a healer gets something from:")
 w("  --   use=1, d (lasts, s), cd (cooldown, s); or p (chance a heal procs it), on (only that spell), icd, d;")
-w("  --   with stats it gives (healing, int, spirit, mp5, crit in %), mana (a use), heal (a use), cost (mana off each cast)")
+w("  --   with stats it gives (healing, int, spirit, mp5, crit in %), mana (a use), heal (a use), cost (mana off each cast);")
+w("  --   or potion (always on: your potions give this share more mana)")
 w("  rows = {")
 for i in range(0, len(rows), 2):
     w("    " + ", ".join(rows[i:i + 2]) + ",")

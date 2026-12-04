@@ -413,7 +413,8 @@ for _, s in ipairs(rotT.steps) do
   casts[s.key] = (casts[s.key] or 0) + s.casts + (s.pauseCasts or 0)
   n = n + s.casts
 end
-local ctx = { fl = FL, cps = n / FL, casts = casts, oh = inpT.settings.overheal.FLASH or 0, pull = PULL }
+local ctx = { fl = FL, cps = n / FL, casts = casts, oh = inpT.settings.overheal.FLASH or 0, pull = PULL,
+              potionMana = rotT.potions and rotT.potions.potionMana or 0 }
 
 local function hpsOf(stats, heal)
   local any = false
@@ -459,7 +460,11 @@ local function simulate(it)
   local fightTime = FIGHTS * FL
   for _, f in ipairs(it.fx) do
     local uptime = 0
-    if f.use then
+    if f.potion then
+      -- the fight's potions (the potion list on the potion cooldown, from 15 s into each fight,
+      -- E.PotionPlan), each fight the same: that share more of their mana
+      for _ = 1, FIGHTS do mana = mana + f.potion * ctx.potionMana end
+    elseif f.use then
       local ready, buffEnd = 0, -1
       for i = 0, FIGHTS - 1 do
         local s, e = i * PULL, i * PULL + FL

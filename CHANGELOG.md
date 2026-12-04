@@ -1,5 +1,14 @@
 # Holy Math
 
+## 2.5.0
+
+- **Item tooltips say Upgrade or Downgrade** in the header, next to Holy Math.
+- **Set bonuses count in item tooltips.** An item that completes or breaks a set bonus has it in its number, with a line of its own: "Completes Vestments of the Virtuous (3)" or "Breaks ...". On a piece you wear, "Part of ..." says what its bonus is worth.
+- **A one-hander while you wear a staff** now gets a number: it's weighed against the staff with nothing in your off hand, and the tooltip says so. Off-hand items still show nothing next to a staff.
+- **Alchemist's Stone counts.** Worn, your mana potions give more mana in your HPS and on the Math tab. In its tooltip, it's valued by the potions in your list.
+- **Fixed:** a number missing from the tooltip of items that load late, such as ones with "<Random enchantment>".
+- **Fixed:** shift-clicking a consumable or enchant into chat no longer gets Holy Math blocked by the game. Only the game's own links go to chat; an item the game hasn't loaded yet goes in once it has.
+
 ## 2.4.0
 
 - **New Enchants tab**, beside Consumables (no more Show switch):

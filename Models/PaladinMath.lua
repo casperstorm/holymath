@@ -316,9 +316,11 @@ local function fightSection(rows, S)
         if it.n > 0 and it.mana > 0.5 then
           local g = E.POTION_GROUPS[it.def.group]
           local each = it.def.manaPct and (pct(it.def.manaPct, 0) .. " of " .. n0(st.manaPool)) or n0(it.manaEach)
+          if it.def.manaPct and (it.bonusEach or 0) > 0 then each = each .. " + " .. n0(it.bonusEach) end
           add({ it.def.name, string.format("%s x %s (%s: %d fit in the fight)", trim(it.n, 0), each,
                 (g and g.name or "cooldown"):lower(), part.plan.groups[it.def.group].fits), n0(it.mana), "setting",
-                help = it.def.text .. "." })
+                help = it.def.text .. "." .. ((it.bonusEach or 0) > 0 and string.format(
+                  " With your Alchemist's Stone: +%d%%.", st.potionBonus * 100 + 0.5) or "") })
         end
       end
     elseif part.key == "pool" then

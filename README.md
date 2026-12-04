@@ -6,7 +6,7 @@ The maths behind a healing **priest** or **Holy Paladin** in **World of Warcraft
 
 ## What it does
 
-- **Item tooltips:** how much an item would raise or lower your healing per second, e.g. `Over what you wear  +16.2 HPS (+1.8%)`. For rings and trinkets you get a line for each of the two you wear.
+- **Item tooltips:** whether an item is an upgrade and how much it would raise or lower your healing per second, e.g. `Over what you wear  +16.2 HPS (+1.8%)`. Set bonuses the item completes or breaks are in the number, each with a line of its own. For rings and trinkets you get a line for each of the two you wear.
 - **Spell tooltips:** heal per mana and per second for every rank you know, and which rank is the most efficient.
 - **Your HPS and stat values:** what you heal per second in a fight, and what intellect, MP5, spirit, crit and haste are worth to you right now.
 - **Consumables and enchants:** the best flask, healing, MP5 and crit elixirs, weapon oil, food or drink, rum or stout, Zanza buff, potion and rune for you, and the best enchant for each slot, ranked by what each adds to your healing.
@@ -64,11 +64,11 @@ lua5.1 tests/smoke_wow.lua    # the whole addon against a fake game client
 The data files are generated from a wowsims checkout:
 
 ```bash
-git clone --depth 1 https://github.com/wowsims/forever /tmp/wowsims-forever
-python3 -I tools/gen_priest_data.py /tmp/wowsims-forever > Models/PriestData.lua
-python3 -I tools/gen_paladin_data.py /tmp/wowsims-forever > Models/PaladinData.lua
-python3 -I tools/gen_gear_data.py /tmp/wowsims-forever > Models/GearData.lua
-python3 -I tools/gen_consumable_data.py /tmp/wowsims-forever > Models/ConsumableData.lua
+git clone --depth 1 https://github.com/wowsims/forever ~/Source/wowsims-forever
+python3 -I tools/gen_priest_data.py ~/Source/wowsims-forever > Models/PriestData.lua
+python3 -I tools/gen_paladin_data.py ~/Source/wowsims-forever > Models/PaladinData.lua
+python3 -I tools/gen_gear_data.py ~/Source/wowsims-forever > Models/GearData.lua
+python3 -I tools/gen_consumable_data.py ~/Source/wowsims-forever > Models/ConsumableData.lua
 ```
 
 `AGENTS.md` has the details for maintainers.

@@ -43,7 +43,8 @@ local D = {
   -- 2 paladins, 3 both), the zones it drops in (indexes
   -- into zoneNames, or 0), and its effects a healer gets something from:
   --   use=1, d (lasts, s), cd (cooldown, s); or p (chance a heal procs it), on (only that spell), icd, d;
-  --   with stats it gives (healing, int, spirit, mp5, crit in %), mana (a use), heal (a use), cost (mana off each cast)
+  --   with stats it gives (healing, int, spirit, mp5, crit in %), mana (a use), heal (a use), cost (mana off each cast);
+  --   or potion (always on: your potions give this share more mana)
   rows = {
     {271097,"Spiritwraith Drape",0,4,13,3,0,0,0,0,0,3,0,0,0,4,0,0,0,1,3,{42}}, {285329,"Raptor Hide Cloak",0,4,16,3,0,0,0,2132,0,3,0,0,0,3,0,0,0,1,3,{39}},
     {6632,"Feyscale Cloak",0,4,16,3,0,0,0,0,0,3,0,3,0,0,0,0,0,1,3,{50}}, {20427,"Battle Healer's Cloak",0,4,18,3,1,0,0,0,0,2,0,9,0,2,0,0,0,8,3,0},
@@ -3590,7 +3591,7 @@ local D = {
     {274152,"Roogug's Severed Head",0,12,25,3,1,1,0,0,0,3,0,0,0,6,0,0,0,1,3,{25}}, {271905,"Enriched Seal",0,12,33,3,0,0,715,0,0,1,0,0,0,0,3,0,0,16,3,0},
     {272059,"Darkspear Voodoo Seal",0,12,33,3,0,0,715,0,0,2,0,0,0,0,3,0,0,24,3,0}, {744,"Thunderbrew's Boot Flask",0,12,39,2,1,1,0,0,0,1,0,0,0,8,0,0,0,2,3,0},
     {1713,"Ankh of Life",0,12,40,3,1,0,0,0,0,3,0,0,0,12,0,0,0,64,3,0,{{aura=1317424,cd=300,heal=720,use=1}}}, {274641,"Theka's Last Breath",0,12,42,3,1,1,0,0,0,3,0,0,0,0,6,0,0,1,3,{53}},
-    {13503,"Alchemist's Stone",0,12,45,2,1,1,0,0,0,3,0,0,0,4,0,0,0,4,3,0}, {18951,"Evonice's Landin' Pilla",0,12,45,2,1,1,0,0,0,3,0,0,0,10,0,0,0,2,3,0},
+    {13503,"Alchemist's Stone",0,12,45,2,1,0,0,0,1,3,0,0,0,4,0,0,0,4,3,0,{{aura=17619,potion=0.2}}}, {18951,"Evonice's Landin' Pilla",0,12,45,2,1,1,0,0,0,3,0,0,0,10,0,0,0,2,3,0},
     {270226,"Golden Banana",0,12,45,2,1,0,0,0,0,3,0,0,0,0,0,0,0,2,3,0,{{aura=1287571,cd=300,d=15,int=16,spirit=16,use=1}}}, {270225,"Jewel of the Guard Captain",0,12,46,2,1,0,0,0,0,2,0,8,0,0,0,7,0,2,3,0},
     {270276,"Cleansed Vilebranch Icon",0,12,46,2,1,0,0,0,0,1,0,8,0,0,0,7,0,2,3,0}, {11302,"Uther's Strength",0,12,47,3,1,1,0,0,0,3,0,18,0,0,0,0,0,64,3,0},
     {19990,"Blessed Prayer Beads",0,12,47,3,1,0,0,0,0,3,0,11,0,0,0,0,0,2,1,0,{{aura=24354,cd=300,heal=648,use=1}}}, {20512,"Sanctified Orb",0,12,47,3,1,0,0,0,0,1,0,15,0,0,0,0,0,2,2,0,{{aura=24865,cd=300,mana=340,use=1}}},

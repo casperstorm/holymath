@@ -187,15 +187,20 @@ function Engine.Install(E)
   -- The fight's potions: each listed item's uses (its group's cooldown shared in
   -- list order: an item takes what is left, up to its count), and what they add.
   -- Without a list (the sheet tests): the sheet's mana potion switches.
+  -- st.potionBonus: a share more mana from each potion (not a rune), from an
+  -- Alchemist's Stone you wear (Core.lua). plan.potionMana: the potions' mana without
+  -- it, which GS.Effects values a stone by (ctx.potionMana).
   function E.PotionPlan(st, set)
     local fl = set.fightLength
-    local plan = { items = {}, groups = {}, mana = 0, healing = 0, sleep = 0, count = 0 }
+    local plan = { items = {}, groups = {}, mana = 0, healing = 0, sleep = 0, count = 0, potionMana = 0 }
     if set.potions == nil then
       local n = E.PotionFits(fl, "potion")
       local each = (set.majorManaPotions and 1800 or 0) + (set.cheapManaPotions and 1200 or 0)
       plan.mana, plan.count, plan.sheet = n * each, each > 0 and n or 0, { n = n, per = each }
+      plan.potionMana = plan.mana
       return plan
     end
+    local bonus = st.potionBonus or 0
     for index, entry in ipairs(set.potions) do
       local def = E.POTION_BY_KEY[entry.key]
       if def then
@@ -208,8 +213,10 @@ function Engine.Install(E)
         local n = canUse and max(0, min(entry.n or 0, g.fits - g.used)) or 0
         g.used = g.used + n
         local each = def.manaPct and def.manaPct * st.manaPool or def.mana or 0
-        local item = { key = def.key, def = def, n = n, want = entry.n or 0, tooLow = not canUse, manaEach = each, index = index,
-                       mana = n * each, sleep = n * (def.sleep or 0) }
+        local bonusEach = def.group == "potion" and each * bonus or 0
+        if def.group == "potion" then plan.potionMana = plan.potionMana + n * each end
+        local item = { key = def.key, def = def, n = n, want = entry.n or 0, tooLow = not canUse, manaEach = each + bonusEach,
+                       bonusEach = bonusEach, index = index, mana = n * (each + bonusEach), sleep = n * (def.sleep or 0) }
         if def.healing then
           item.uptime = min(1, n * def.dur / fl)
           item.healing = def.healing * item.uptime          -- healing power on average over the fight

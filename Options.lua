@@ -1274,7 +1274,8 @@ local function TooltipSettings(p, x, y)
   Header(p, "Tooltips", x, y)
   opt("tipItems", y - 24, "Show Holy Math on item tooltips",
     "A line on item tooltips with how much the item gains or loses you in healing per second, " ..
-    "worked out by running the whole model with it equipped.", "items")
+    "worked out by running the whole model with it equipped. Set bonuses it completes or breaks are " ..
+    "in the number, each with a line of its own.", "items")
   opt("tipItemNumber", y - 48, "Show the number (+16.2 HPS)", "The change in healing per second.", "itemNumber")
   opt("tipItemPct", y - 72, "Show it in % (+1.8%)", "The change as a share of your healing per second.", "itemPercent")
   opt("tipSpells", y - 96, "Show Holy Math on spell tooltips",

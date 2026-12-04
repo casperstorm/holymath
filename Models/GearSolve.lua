@@ -32,7 +32,8 @@ local STATS = { "healing", "int", "spirit", "mp5", "crit", "haste" }
 
 -- What an item's use and proc effects are worth over the fight (ctx: fl the fight's
 -- length, cps your casts a second, casts = { spell key = casts in the fight }, oh the
--- overheal on a heal of your own): stats on average, and healing a second.
+-- overheal on a heal of your own, potionMana the mana your potions give in the fight,
+-- E.PotionPlan's potionMana): stats on average, and healing a second.
 --   a use: used at the pull when it's ready, and again as soon as it's ready during the
 --     fight, with a fight starting every pull seconds (the setting Time between pulls,
 --     10 minutes unless set) and its cooldown running on between fights; worked out
@@ -43,6 +44,10 @@ local STATS = { "healing", "int", "spirit", "mp5", "crit", "haste" }
 --     random; on every cast of one spell: that spell's casts, evenly spaced; with an
 --     internal cooldown: at most once in it), from no buff at the pull unless it lasts
 --     past the gap between fights
+--   a share more from your potions (potion: Alchemist's Stone, always on): that share of
+--     the mana your potion list gives in the fight (as the fight model schedules them), as
+--     MP5. Healing potions heal only you, so they add nothing. With the stone worn, Core.lua
+--     puts the share into the potions instead (st.potionBonus) and leaves this out
 -- tools/sim/worker.lua checks these against an event-by-event simulation.
 GS.PULL_EVERY = 600
 
@@ -99,7 +104,10 @@ function GS.Effects(it, ctx)
   local pull = math.max(fl, ctx.pull or GS.PULL_EVERY)
   for _, f in ipairs(it.fx) do
     local share
-    if f.use then
+    if f.potion then
+      add.mp5 = (add.mp5 or 0) + f.potion * (ctx.potionMana or 0) / fl * 5
+      share = 0
+    elseif f.use then
       local uses
       uses, share = useSchedule(f.cd or 0, f.d or 0, fl, pull)
       if f.mana then add.mp5 = (add.mp5 or 0) + f.mana * uses / fl * 5 end
@@ -297,7 +305,8 @@ function GS.Solve(a)
   local ctx, wornFx, wornHeal, wornBySlot, plain, now
   local wornProc = 0                -- your worn set's mana proc, as MP5 (in now)
   local function setFight(r)
-    ctx = { fl = set0.fightLength, casts = {}, oh = set0.overheal and set0.overheal.FLASH or 0, pull = set0.pullEvery }
+    ctx = { fl = set0.fightLength, casts = {}, oh = set0.overheal and set0.overheal.FLASH or 0, pull = set0.pullEvery,
+            potionMana = r.potions and r.potions.potionMana or 0 }
     local total = (r.fiveSecondCasts or 0) + (r.innerFocus and r.innerFocus.casts or 0)
     for _, s in ipairs(r.steps) do
       ctx.casts[s.key] = (ctx.casts[s.key] or 0) + s.casts + (s.pauseCasts or 0)

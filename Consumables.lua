@@ -248,13 +248,42 @@ local function itemTip(owner, entry, extra)
 end
 
 -- Shift-click: the item's link into chat; right-click: its Wowhead page.
+-- Only links the game made go to chat. The client won't send a link it didn't make
+-- (our own name, colour or format): SendChatMessage is blocked and Holy Math gets the
+-- blame (ADDON_ACTION_BLOCKED). So nil while the game hasn't loaded the item yet.
 local function linkOf(it)
   local id = entryItem(it)
-  if not id then return "|cffffd100|Henchant:" .. (it.spell or 0) .. "|h[" .. it.name .. "]|h|r" end
-  local link = GetItemInfo and select(2, GetItemInfo(id))
-  return link or ("|cffffffff|Hitem:" .. id .. string.rep(":", 12) .. "|h[" .. it.name .. "]|h|r")
+  if not id then
+    local spellLink = (C_Spell and C_Spell.GetSpellLink) or GetSpellLink
+    local ok, link = false, nil
+    if spellLink and (it.spell or 0) > 0 then ok, link = pcall(spellLink, it.spell) end
+    return ok and type(link) == "string" and link or nil
+  end
+  local info = GetItemInfo or (C_Item and C_Item.GetItemInfo)
+  local link = info and select(2, info(id))
+  return type(link) == "string" and link or nil
 end
 O.ConsumableLink = linkOf
+
+local function insertLink(link)
+  if ChatEdit_InsertLink and ChatEdit_InsertLink(link) then return end
+  if ChatFrame_OpenChat then ChatFrame_OpenChat(link) end
+end
+
+-- The link into chat; an item the game hasn't loaded yet goes in once it has.
+local function linkToChat(it)
+  local link = linkOf(it)
+  if link then return insertLink(link) end
+  local id = entryItem(it)
+  if not id then return end
+  local item = Item and Item.CreateFromItemID and Item:CreateFromItemID(id)
+  if item and item.ContinueOnItemLoad then
+    item:ContinueOnItemLoad(function() local l = linkOf(it); if l then insertLink(l) end end)
+  elseif C_Item and C_Item.RequestLoadItemDataByID then
+    pcall(C_Item.RequestLoadItemDataByID, id)   -- a second shift-click finds it
+  end
+end
+O.ConsumableLinkToChat = linkToChat
 
 function O.ShowWowhead(it)
   if not it then return end
@@ -312,11 +341,7 @@ local function ItemIcon(parent, size)
   b:SetScript("OnClick", function(self, button)
     if not self.entry then return end
     if button == "RightButton" then return O.ShowWowhead(self.entry.it) end
-    if IsModifiedClick and IsModifiedClick("CHATLINK") then
-      local link = linkOf(self.entry.it)
-      if ChatEdit_InsertLink and ChatEdit_InsertLink(link) then return end
-      if ChatFrame_OpenChat then ChatFrame_OpenChat(link) end
-    end
+    if IsModifiedClick and IsModifiedClick("CHATLINK") then linkToChat(self.entry.it) end
   end)
   function b:SetEntry(entry, extra)
     self.entry, self.extra = entry, extra
