@@ -1279,10 +1279,11 @@ local function TooltipSettings(p, x, y)
   opt("tipItemNumber", y - 48, "Show the number (+16.2 HPS)", "The change in healing per second.", "itemNumber")
   opt("tipItemPct", y - 72, "Show it in % (+1.8%)", "The change as a share of your healing per second.", "itemPercent")
   opt("tipSpells", y - 96, "Show Holy Math on spell tooltips",
-    "A line on the tooltips of the healing spells you know: what that rank heals per mana and per second " ..
-    "after the overheal you expect, and which of your ranks is the most efficient (heals the most per mana). " ..
-    "The same numbers as Your spells on the Math tab.\n\nThe game's own spell tooltip can leave out " ..
-    "downranking (in dungeons especially), so these are worked out by Holy Math, not read from it.", "spells")
+    "Lines on the tooltips of the healing spells you know: that rank's expected heal (with crits), heal per mana " ..
+    "and per second before overheal, and which of your ranks is the most efficient (heals the most per mana).\n\n" ..
+    "Hold Shift for the math: base heal + coefficient x healing power, talents, crits and your overheal, " ..
+    "then every rank side by side.\n\nThe game's own spell tooltip can leave out downranking (in dungeons " ..
+    "especially), so a downranked rank says what it really heals.", "spells")
 end
 
 ---------------------------------------------------------------------------

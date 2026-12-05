@@ -7,7 +7,7 @@ The maths behind a healing **priest** or **Holy Paladin** in **World of Warcraft
 ## What it does
 
 - **Item tooltips:** whether an item is an upgrade and how much it would raise or lower your healing per second, e.g. `Over what you wear  +16.2 HPS (+1.8%)`. Set bonuses the item completes or breaks are in the number, each with a line of its own. For rings and trinkets you get a line for each of the two you wear.
-- **Spell tooltips:** heal per mana and per second for every rank you know, and which rank is the most efficient.
+- **Spell tooltips:** the expected heal, heal per mana and per second for every rank you know, and which rank is the most efficient. A downranked rank says what it really heals. Hold Shift for the math (base heal, healing power, talents, crits, overheal) and every rank side by side.
 - **Your HPS and stat values:** what you heal per second in a fight, and what intellect, MP5, spirit, crit and haste are worth to you right now.
 - **Consumables and enchants:** the best flask, healing, MP5 and crit elixirs, weapon oil, food or drink, rum or stout, Zanza buff, potion and rune for you, and the best enchant for each slot, ranked by what each adds to your healing.
 - **Math tab:** every number worked out step by step, with your own stats in it. Click a value to type your own.

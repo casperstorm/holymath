@@ -506,32 +506,152 @@ local function SpellRank(id)
     if rk.rank == s.rank then this = rk end
     if rk.bestRaw then best = rk end   -- by the raw per mana the tooltip shows
   end
-  return this, best, #ranks
+  return this, best, #ranks, ranks, s.key, S
 end
 
 local function fmtHPM(v) return v == math.huge and "free" or string.format("%.2f", v) end
+local function fmtPct(v) return string.format("%d%%", math.floor(v * 100 + 0.5)) end
+local function trim(v, d)
+  local s = string.format("%." .. d .. "f", v)
+  if s:find("%.") then s = s:gsub("0+$", ""):gsub("%.$", "") end
+  return s
+end
+local ORANGE, WHITE = "|cffff9933", "|cffffffff"
 
 -- The client can hide values in combat ("secret"): even comparing one errors, so
 -- that is checked before anything else.
 local function isSecret(v) return issecretvalue and issecretvalue(v) end
+
+-- Hold Shift: the math of the rank you hover, and every rank side by side.
+local function shiftDown() return IsShiftKeyDown and IsShiftKeyDown() and true or false end
+
+-- The working of one rank, raw (before overheal, on your target), each line from the
+-- one before: the heal, with crits (and Divine Aegis), on all its targets, after overheal.
+--   (830 + 1 x 814 healing power) x 1.328 talents = 2,184
+--   x 1.089 with crits (17.8% x 0.5) = 2,379
+--   x 0.75 after 25% overheal = 1,784
+local function addWorking(tt, key, this, S)
+  local set = S.input.settings
+  local ok, sp = pcall(E.Spell, key, this.rank, S.st, S.t, set)
+  if not ok or type(sp) ~= "table" or not sp.parts then return end
+  local p, raw = sp.parts, this.raw
+  local function line(text) tt:AddLine(GRAY .. "  " .. text .. "|r") end
+  local shield = p.shield
+  -- the heal from base and healing power: only when the parts add up to it, so a rule
+  -- the line can't show (Oath of Light's share, Twin Disciplines on a shield) never
+  -- shows a sum that is off
+  local hp = p.healing or S.st.healing
+  local plain = (p.base or 0) + (sp.coeff or 0) * hp
+  local mult = p.talentMult or p.healingLight or 1
+  local heal = raw.heal
+  -- a paladin's Oath of Light: the sum is the heal off your Oath's target, then its share
+  local oathShare = (p.oathShare or 0) > 0 and sp.healOff and sp.healOn and p.oathShare
+  local first = oathShare and sp.healOff or heal
+  if plain > 0 and math.abs(plain * mult - first) <= 0.5 then
+    local hpText = fmtInt(hp) .. " healing power"
+    if hp < S.st.healing - 0.5 then hpText = hpText .. " (no Spiritual Guidance)" end
+    local text = "(" .. fmtInt(p.base) .. " + " .. trim(sp.coeff, 3) .. " x " .. hpText .. ")"
+    if math.abs(mult - 1) > 1e-4 then
+      text = text .. " x " .. trim(mult, 3) .. (p.talentMult and " talents" or " Healing Light")
+    end
+    line(text .. " = " .. fmtInt(first))
+  else
+    line((shield and "Absorbs " or "Heals ") .. fmtInt(first) .. " before crits")
+  end
+  if oathShare then
+    line("+ " .. fmtInt(sp.healOn - sp.healOff) .. " Oath of Light on " .. fmtPct(oathShare) .. " of casts = " .. fmtInt(heal))
+  end
+  if this.power and this.power < 0.995 and p.fullCoeff then
+    line("Coefficient " .. trim(sp.coeff, 3) .. " = " .. trim(p.fullCoeff, 3) .. " x " .. fmtPct(this.power) .. " (downranked)")
+  end
+  local value = raw.expected
+  if not shield and heal > 0 and value > heal + 0.05 then
+    local crit = p.crit or sp.crit or 0
+    line(string.format("x %s with crits (%s x %s) = %s", trim(value / heal, 3), string.format("%.1f%%", crit * 100),
+      trim((p.critMulti or sp.critMulti or 1.5) - 1, 2), fmtInt(value)))
+  end
+  local b = sp.bodies or 1
+  local aegis = (sp.aegis or 0) / b
+  if aegis > 0.5 then
+    value = value + aegis
+    line("+ " .. fmtInt(aegis) .. " Divine Aegis = " .. fmtInt(value))
+  end
+  local targets = raw.targets or 1
+  if math.abs(targets - 1) > 1e-6 then
+    value = value * targets
+    line("x " .. trim(targets, 1) .. " targets = " .. fmtInt(value) .. " a cast")
+  end
+  local oh = set.overheal and set.overheal[key] or 0
+  if oh > 0 and aegis <= 0.5 and (raw.onYou or 0) <= 0.5 then
+    line("x " .. trim(1 - oh, 2) .. " after " .. fmtPct(oh) .. " overheal = " .. GREEN .. fmtInt(value * (1 - oh)) .. "|r")
+  elseif this.heal and this.heal > 0 and math.abs(this.heal - value) > 0.5 then
+    line("After overheal, all of it: " .. GREEN .. fmtInt(this.heal) .. "|r")
+  end
+end
+
+-- Every rank: its heal (raw, with crits, on one target) / its mana = heal per mana.
+-- The rank you hover in white, the most efficient in green, a downranked one's share
+-- of your healing power in orange. Ranks at the floor (10%) share one line.
+local function addRankTable(tt, this, best, ranks)
+  local low, floor = 0, math.huge
+  for _, rk in ipairs(ranks) do floor = math.min(floor, rk.power or 1) end
+  local function atFloor(rk) return floor < 0.995 and math.abs((rk.power or 1) - floor) < 1e-6 end
+  for _, rk in ipairs(ranks) do if atFloor(rk) then low = low + 1 end end
+  local fold = low >= 2
+  tt:AddDoubleLine("  Rank", "Heal / Mana = Per mana", 0.62, 0.62, 0.62, 0.62, 0.62, 0.62)
+  local folded = {}
+  for _, rk in ipairs(ranks) do
+    local isThis, isBest = rk.rank == this.rank, best and rk.rank == best.rank
+    if fold and atFloor(rk) and not isThis and not isBest then
+      folded[#folded + 1] = rk.rank
+    else
+      local raw = rk.raw
+      local cost = (rk.cost or 0) + (raw.refund or 0)
+      local left = (isThis and WHITE or GOLD) .. "  Rank " .. rk.rank .. "|r"
+      if rk.power and rk.power < 0.995 then left = left .. ORANGE .. " (" .. fmtPct(rk.power) .. ")|r" end
+      local right = fmtInt(raw.expected) .. " / " .. fmtInt(cost) .. " = " .. fmtHPM(raw.hpm)
+      if isBest then right = GREEN .. right .. "|r" end
+      tt:AddDoubleLine(left, right, 1, 1, 1, 1, 1, 1)
+    end
+  end
+  if #folded > 0 then
+    table.sort(folded)
+    tt:AddLine(string.format("%s  Ranks %d-%d: %s of your healing power|r", GRAY, folded[1], folded[#folded], fmtPct(floor)))
+  end
+end
 
 local function AddSpellLine(tt, id)
   ns.Count("spellHook")
   if isSecret(id) or type(id) ~= "number" or not ns.enabled or tt.hmSpell == id then return end
   local tip = ns.db and ns.db.tooltips or {}
   if tip.spells == false then return end
-  local ok, this, best, n = pcall(SpellRank, id)
+  local ok, this, best, n, ranks, key, S = pcall(SpellRank, id)
   if not ok then ns.LogError("spellTooltip", this); return end
   if not this then return end
-  tt.hmSpell = id
+  tt.hmSpell, tt.hmShift = id, shiftDown()
   -- rows, raw like other addons show them: before overheal, at the spell's full cost, on
   -- your target (Holy Binding's heal on you is a row of its own)
   local raw = this.raw
   local function row(label, value) tt:AddDoubleLine("  " .. label, value, 1, 0.82, 0, 1, 1, 1) end
+  local def = E.SPELLS and E.SPELLS[key]
+  local shield = def and def.shield
   tt:AddLine(TAG)
+  if tt.hmShift then
+    local okW, err = pcall(addWorking, tt, key, this, S)
+    if not okW then ns.LogError("spellTooltip", err) end
+    if raw.onYou > 0.5 then row("Also on you (Holy Binding)", fmtInt(raw.onYou)) end
+    if n > 1 then addRankTable(tt, this, best, ranks) end
+    return
+  end
+  row(shield and "Absorbs" or "Expected heal", fmtInt(raw.expected))
   row("Heal per mana", fmtHPM(raw.hpm))
   row("Heal per second", fmtInt(raw.hps))
   if raw.onYou > 0.5 then row("Also on you (Holy Binding)", fmtInt(raw.onYou)) end
+  -- a downranked rank: what it really heals (the game's tooltip can leave the penalty out)
+  if this.power and this.power < 0.995 then
+    tt:AddLine(string.format("%s  Downranked: %s %s (%s of your healing power)|r", ORANGE,
+      shield and "absorbs" or "heals", fmtInt(raw.heal), fmtPct(this.power)))
+  end
   if n > 1 and best then
     if best.rank == this.rank then
       tt:AddLine(GREEN .. "  Your most efficient rank|r")
@@ -539,7 +659,24 @@ local function AddSpellLine(tt, id)
       tt:AddLine(string.format("%s  Most efficient: Rank %d (%s per mana)|r", GRAY, best.rank, fmtHPM(best.raw.hpm)))
     end
   end
+  tt:AddLine(GRAY .. "  Shift: the math and every rank|r")
 end
+
+-- Shift pressed or let go over a spell tooltip: draw it again with the other view.
+-- Action buttons redraw their tooltips on their own every so often; the spellbook doesn't.
+local function RefreshSpellTip(tt)
+  if not (tt and tt.hmSpell and tt.IsShown and tt:IsShown()) then return end
+  if tt.hmShift == shiftDown() then return end
+  tt.hmSpell = nil
+  if tt.RefreshData then
+    tt:RefreshData()
+  else
+    local owner = tt.GetOwner and tt:GetOwner()
+    local onEnter = owner and owner.GetScript and owner:GetScript("OnEnter")
+    if onEnter then onEnter(owner) end
+  end
+end
+ns.RefreshSpellTip = RefreshSpellTip
 
 ---------------------------------------------------------------------------
 -- Hooks: the newer tooltip pipeline when GameTooltip runs it (Forever does),
@@ -591,4 +728,14 @@ function ns.HookTooltips()
       tt:HookScript("OnTooltipCleared", function(t) t.fpLink = nil; t.hmSpell = nil end)
     end
   end
+  -- Shift over a spell tooltip switches it to the math and every rank (and back)
+  local mods = CreateFrame("Frame")
+  mods:RegisterEvent("MODIFIER_STATE_CHANGED")
+  mods:SetScript("OnEvent", function(_, _, which)
+    if which ~= "LSHIFT" and which ~= "RSHIFT" then return end
+    for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
+      local ok, err = pcall(RefreshSpellTip, tt)
+      if not ok then ns.LogError("spellTooltip", err) end
+    end
+  end)
 end

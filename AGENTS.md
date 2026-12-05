@@ -27,7 +27,7 @@ Holy Math is a WoW: Forever addon for **healing priests and Holy Paladins** (`/h
 | `Models/ConsumableRank.lua` | Ranks each row of consumables, and each slot's enchants (weapon procs as average stats), for you (no game calls; tested in `run_tests.lua`) |
 | `Models/PriestMath.lua` | The priest's Math tab, and its Stats-tab fight rows (`E.FIGHT_ROWS`) |
 | `Game.lua` | Everything read from the client: stats, item stats, spell tooltips |
-| `Tooltips.lua` | Item and spell tooltip lines |
+| `Tooltips.lua` | Item and spell tooltip lines. Spell tooltips have two views: hover, and Shift (the working and a rank table). No "·" in tooltip text (the maintainer's call, 2026-12-05). `MODIFIER_STATE_CHANGED` redraws an open spell tooltip when Shift changes (`RefreshData`, else the owner's `OnEnter`) |
 | `Consumables.lua`, `Options.lua`, `Minimap.lua`, `Core.lua` | The UI, slash commands and events. The playstyle is "Best for you" (`E.BEST`): `Core.lua` counts with the best mix of the spells you know (`E.BuildPlaystyle` in `Models/Priest.lua`), searched again only when talents, level, known spells or settings change; or a built-in picked on the Stats tab. Playstyles can't be edited |
 | `tests/run_tests.lua` | Model tests, including the gear solver, trinket effects and the consumables |
 | `tests/smoke_wow.lua` | The whole addon against a fake game client |

@@ -332,20 +332,75 @@ do
   expect(top[1] and top[1]:find("Holy Math"), "a known healing rank gets a Holy Math header")
   local r9
   for _, rk in ipairs(ranks) do if rk.rank == 9 then r9 = rk end end
-  expect(line(top, "Heal per mana = " .. string.format("%.2f", r9.raw.hpm)), "... rows, raw like Spell Coda: heal per mana before overheal")
+  local function int(n) return tostring(math.floor(n + 0.5)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "") end
+  expect(line(top, "Expected heal = " .. int(r9.raw.expected)), "... the expected heal: raw, with crits, on your target")
+  expect(line(top, "Heal per mana = " .. string.format("%.2f", r9.raw.hpm)) and line(top, "Heal per second = " .. int(r9.raw.hps)),
+    "... per mana and per second, raw like Spell Coda (before overheal)")
   expect(r9.raw.hpm > r9.hpm, "... which is more than after overheal (Your spells)")
-  expect(line(top, "Heal per second = ") and #top == 4, "... and per second: header, two rows, the most efficient rank")
+  expect(#top == 6 and top[#top]:find("Shift: the math and every rank", 1, true),
+    "... header, three rows, the most efficient rank, and the Shift hint last")
   local sp9 = ns.model.Spell("RENEW", 9, S.st, S.t, S.input.settings)
   expect(math.abs(r9.raw.hpm - sp9.expected * sp9.targets / (sp9.cost + sp9.parts.refund)) < 1e-6,
     "... per mana at the spell's full cost (no Litany of Light refund), like Spell Coda")
   expect(not line(top, "Holy Binding"), "... Renew: no heal on you")
+  expect(not line(top, "Downranked"), "... a full-power rank says nothing about downranking")
   if best.rank == 9 then
-    expect(top[#top]:find("Your most efficient rank"), "... the top rank is the most efficient")
+    expect(top[#top - 1]:find("Your most efficient rank"), "... the top rank is the most efficient")
   else
-    expect(top[#top]:find("Most efficient: Rank " .. best.rank, 1, true), "... and names the most efficient rank (" .. best.rank .. ")")
+    expect(top[#top - 1]:find("Most efficient: Rank " .. best.rank, 1, true), "... and names the most efficient rank (" .. best.rank .. ")")
     local b = spellTip(100 + best.rank)
-    expect(b[#b]:find("Your most efficient rank"), "the most efficient rank says so on its own tooltip")
+    expect(b[#b - 1]:find("Your most efficient rank"), "the most efficient rank says so on its own tooltip")
   end
+  -- a downranked rank: what it really heals, with its share of your healing power
+  local low
+  for _, rk in ipairs(ranks) do if rk.power < 0.995 and not low then low = rk end end
+  expect(low ~= nil, "Renew has a downranked rank at this level")
+  local lt = spellTip(100 + low.rank)
+  realprint("spell tooltip (Renew " .. low.rank .. ") ->", table.concat(lt, " / "))
+  expect(line(lt, "Downranked: heals " .. int(low.raw.heal) .. " (" .. math.floor(low.power * 100 + 0.5) .. "% of your healing power)"),
+    "... a downranked rank says what it really heals")
+  -- Shift: the working of the rank, then every rank
+  local realShift = IsShiftKeyDown
+  IsShiftKeyDown = function() return true end
+  local sh = spellTip(109)
+  realprint("spell tooltip (Renew 9, Shift) ->\n    " .. table.concat(sh, "\n    "))
+  expect(GameTooltip.hmShift == true, "Shift: the tooltip knows it was drawn with Shift down")
+  local work = sh[2] or ""
+  local p9 = sp9.parts
+  expect(work:find("(" .. int(p9.base) .. " + ", 1, true) and work:find("healing power) x ", 1, true) and work:find("talents = " .. int(r9.raw.heal), 1, true),
+    "Shift: base + coefficient x healing power, times talents, is the heal: " .. work)
+  expect(math.abs((p9.base + sp9.coeff * p9.healing) * p9.talentMult - r9.raw.heal) < 0.5, "... and that sum is the heal")
+  expect(line(sh, "with crits (") and line(sh, "= " .. int(r9.raw.expected)), "... then with crits: the expected heal")
+  local oh = S.input.settings.overheal.RENEW
+  expect(line(sh, "after " .. math.floor(oh * 100 + 0.5) .. "% overheal = |cff40ff40" .. int(r9.raw.expected * (1 - oh))),
+    "... then after your overheal")
+  expect(line(sh, "Rank = Heal / Mana = Per mana"), "... then a table of every rank")
+  local shown, foldedLine = 0, nil
+  for _, l in ipairs(sh) do
+    if l:find("Rank %d+|r") then shown = shown + 1 end
+    if l:find("Ranks %d+%-%d+: ") then foldedLine = l end
+  end
+  local floorN = 0
+  for _, rk in ipairs(ranks) do if rk.power <= 0.1 + 1e-6 then floorN = floorN + 1 end end
+  expect(floorN < 2 or foldedLine, "... ranks at the 10% floor share one line")
+  expect(shown + (foldedLine and floorN or 0) >= #ranks, "... and every other rank has its own row")
+  expect(line(sh, "Rank " .. best.rank .. "|r") and line(sh, "Rank " .. best.rank .. "|r"):find("|cff40ff40", 1, true),
+    "... the most efficient rank in green")
+  expect(line(sh, "|cffffffff  Rank 9|r"), "... the rank you hover in white")
+  expect(line(sh, "Rank " .. low.rank .. "|r|cffff9933 (" .. math.floor(low.power * 100 + 0.5) .. "%)"), "... a downranked rank's share in orange")
+  expect(not line(sh, "Shift:"), "... and no Shift hint")
+  -- Shift pressed or let go over the tooltip: drawn again
+  local redrawn = 0
+  local realRefresh, realIsShown = GameTooltip.RefreshData, GameTooltip.IsShown
+  GameTooltip.RefreshData = function() redrawn = redrawn + 1 end
+  GameTooltip.IsShown = function() return true end
+  ns.RefreshSpellTip(GameTooltip)
+  expect(redrawn == 0, "Shift unchanged: not drawn again")
+  IsShiftKeyDown = function() return false end
+  ns.RefreshSpellTip(GameTooltip)
+  expect(redrawn == 1 and GameTooltip.hmSpell == nil, "Shift let go: drawn again")
+  GameTooltip.RefreshData, GameTooltip.IsShown = realRefresh, realIsShown
+  IsShiftKeyDown = realShift
   expect(#spellTip(999) == 0, "a spell that isn't a known healing rank: no line")
   local once = #spellTip(109)
   postCalls[1](GameTooltip, { id = 109 })
@@ -2316,6 +2371,13 @@ do
   GameTooltip.hmSpell = nil
   postCalls[1](GameTooltip, { id = 106 })
   expect(table.concat(GameTooltip.lines, " "):find("Heal per mana"), "paladin: a spell tooltip")
+  IsShiftKeyDown = function() return true end
+  GameTooltip.lines = {}
+  GameTooltip.hmSpell = nil
+  postCalls[1](GameTooltip, { id = 106 })
+  realprint("paladin spell tooltip (Shift) ->\n    " .. table.concat(GameTooltip.lines, "\n    "))
+  expect(table.concat(GameTooltip.lines, " "):find("Heal / Mana = Per mana", 1, true), "paladin: Shift shows every rank")
+  IsShiftKeyDown = nil
   local errs = {}
   for k in pairs(nsP.errors or {}) do errs[#errs + 1] = k end
   for _, k in ipairs(errs) do realprint("  error " .. k .. ": " .. tostring(nsP.errors[k].last)) end

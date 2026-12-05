@@ -1,5 +1,12 @@
 # Holy Math
 
+## 2.6.0
+
+- **Spell tooltips show more, and Shift shows the math.**
+  - On hover: the expected heal (with crits), heal per mana and per second, and the most efficient rank.
+  - A downranked rank says what it really heals and its share of your healing power. The game's own tooltip can leave the penalty out.
+  - Hold Shift: base heal + coefficient x healing power, talents, crits and your overheal, step by step. Then every rank as heal / mana = heal per mana: the most efficient in green, downranked ones with their share in orange.
+
 ## 2.5.0
 
 - **Item tooltips say Upgrade or Downgrade** in the header, next to Holy Math.
