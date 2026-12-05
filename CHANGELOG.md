@@ -1,5 +1,14 @@
 # Holy Math
 
+## 2.7.0
+
+- **Numbers on your action bars.** The buttons of the healing spells you know show the rank's numbers, each in its own colour and corner, clear of the keybind:
+  - Top left: heal per mana. Green on your most efficient rank, orange on a downranked one.
+  - Bottom left: expected heal (with crits).
+  - Bottom right: casts until you run out of mana, with your mana now and what you regenerate while casting.
+  - Right: heal per second (off by default).
+- **Action bars...** on the Stats tab switches each number and each mark on or off. Works with Blizzard's bars, Bartender4, ElvUI and Dominos. A macro's name is hidden while its numbers show.
+
 ## 2.6.0
 
 - **Spell tooltips show more, and Shift shows the math.**
