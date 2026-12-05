@@ -1594,7 +1594,7 @@ function E.SpellRanks(key, st, t, set)
     local b = sp.bodies or 1
     local raw = (sp.expected + sp.aegis) / b * sp.targets
     local fullCost = cost + (sp.parts.refund or 0)          -- the spell's cost, no Litany of Light refund
-    out[#out + 1] = { rank = r, heal = heal, cost = cost, hpm = hpm, hps = heal / time, id = def.ranks[r].id,
+    out[#out + 1] = { rank = r, heal = heal, cost = cost, hpm = hpm, hps = heal / time, time = time, id = def.ranks[r].id,
                       power = (full and full > 0) and sp.coeff / full or 1, lvl = def.ranks[r].lvl,
                       overheal = E.OverhealFor(key, sp, set),
                       raw = { heal = sp.heal / b, expected = sp.expected / b, targets = sp.targets,

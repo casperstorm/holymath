@@ -508,6 +508,7 @@ local function SpellRank(id)
   end
   return this, best, #ranks, ranks, s.key, S
 end
+ns.SpellRank = SpellRank   -- the action bar numbers (ActionBars.lua) use the same
 
 local function fmtHPM(v) return v == math.huge and "free" or string.format("%.2f", v) end
 local function fmtPct(v) return string.format("%d%%", math.floor(v * 100 + 0.5)) end

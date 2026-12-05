@@ -51,6 +51,7 @@ local state, dirty = nil, true
 function ns.MarkDirty()
   dirty = true
   if ns.Profiles then ns.Profiles.Sync() end   -- auto-save into the loaded profile
+  if ns.ActionBars then ns.ActionBars.StateChanged() end   -- the numbers on your action bars follow
 end
 
 -- How many of your own values (Math tab) are in use.
@@ -888,7 +889,7 @@ f:SetScript("OnEvent", function(self, event, unit)
     -- older saved settings: the potion list, shield waste (Models/Priest.lua MigrateSettings)
     ns.model.MigrateSettings(HolyMathDB[class].settings)
     merge(HolyMathDB[class], ClassDefaults(ns.model))
-    merge(HolyMathDB[class], { tooltips = ns.TooltipDefaults() })
+    merge(HolyMathDB[class], { tooltips = ns.TooltipDefaults(), actionBars = ns.ActionBarDefaults() })
     -- options the window no longer has (only upgrades, Shift only, notes): their old defaults
     for _, k in ipairs({ "cantEquip", "useNote", "onlyUpgrades", "itemShift" }) do HolyMathDB[class].tooltips[k] = nil end
     if type(HolyMathDB[class].overrides) ~= "table" then HolyMathDB[class].overrides = {} end
@@ -911,6 +912,9 @@ f:SetScript("OnEvent", function(self, event, unit)
     -- the rest of the addon working if it does.
     local ok, err = pcall(ns.HookTooltips)
     if not ok then ns.hookError = tostring(err); ns.LogError("hookTooltips", err) end
+    -- numbers on your action bars (ActionBars.lua)
+    local okA, errA = pcall(ns.ActionBars.Init)
+    if not okA then ns.LogError("actionBars", errA) end
     -- Read your stats once, out of combat, a little after login: in combat the game
     -- won't give them out, so that read is what the window and tooltips use if
     -- you first look in a fight (it updates when the fight ends)

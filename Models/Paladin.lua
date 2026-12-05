@@ -951,7 +951,7 @@ function E.SpellRanks(key, st, t, set)
     -- raw, as other addons show it: before overheal and Illumination, at the spell's cost
     local raw = sp.expected * sp.targets
     local fullCost = cost + (sp.parts.refund or 0)
-    out[#out + 1] = { rank = r, heal = heal, cost = cost, hpm = hpm, hps = heal / time, id = def.ranks[r].id,
+    out[#out + 1] = { rank = r, heal = heal, cost = cost, hpm = hpm, hps = heal / time, time = time, id = def.ranks[r].id,
                       power = (full and full > 0) and sp.coeff / full or 1, lvl = def.ranks[r].lvl,
                       overheal = E.OverhealFor(key, sp, set),
                       raw = { heal = sp.heal, expected = sp.expected, targets = sp.targets, onYou = 0,

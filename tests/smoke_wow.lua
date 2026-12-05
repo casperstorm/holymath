@@ -13,7 +13,11 @@ local frames = {}
 local noop = function() end
 local function newFontString()
   local fs = {}
-  for _, m in ipairs({ "SetPoint", "ClearAllPoints", "SetWidth", "SetHeight", "SetJustifyH", "SetJustifyV", "SetFontObject" }) do fs[m] = noop end
+  for _, m in ipairs({ "SetPoint", "ClearAllPoints", "SetWidth", "SetHeight", "SetJustifyH", "SetJustifyV", "SetFontObject",
+                       "SetDrawLayer", "SetShadowOffset" }) do fs[m] = noop end
+  function fs:SetFont(file, size, flags) self.font = { file, size, flags } end
+  function fs:SetTextColor(r, g, b) self.color = { r, g, b } end
+  function fs:SetFormattedText(fmt, ...) self.text = string.format(fmt, ...) end
   function fs:Show() self.shown = true end
   function fs:Hide() self.shown = false end
   function fs:SetText(t) self.text = t end
@@ -415,6 +419,135 @@ do
   HolyMathDB.PRIEST.tooltips.spells = false
   expect(#spellTip(109) == 0, "spell tooltips off: no line")
   HolyMathDB.PRIEST.tooltips.spells = true
+end
+
+-- numbers on your action bars: the spell tooltip's, on the buttons of the healing spells
+-- you know, Blizzard's and Bartender's (LibActionButton's state), a macro's spell too
+do
+  local AB = ns.ActionBars
+  local bars = HolyMathDB.PRIEST.actionBars
+  expect(AB and bars and bars.show and bars.expected and bars.hpm and not bars.hps and bars.oom,
+    "action bars: on by default, with expected heal, per mana and casts until out of mana")
+  local slots = { [1] = { "spell", 109 }, [2] = { "spell", 204 }, [3] = { "macro", 601, "spell" }, [5] = { "spell", 301 },
+                  [6] = { "spell", 999 } }
+  local realAction, realPower = GetActionInfo, UnitPower
+  GetActionInfo = function(slot) local a = slots[slot]; if a then return a[1], a[2], a[3] end end
+  local mana = 5000
+  UnitPower = function() return mana end
+  local b1, b2, b3 = newFrame("ActionButton1"), newFrame("ActionButton2"), newFrame("MultiBarBottomLeftButton3")
+  b1.action, b2.action, b3.action = 1, 2, 3
+  local bt = newFrame("BT4Button5"); bt._state_type, bt._state_action = "action", 5
+  local other = newFrame("BT4Button6"); other._state_type, other._state_action = "action", 6
+  AB.Refresh()
+  local S = ns.State()
+  local regen = (S.st.mp5 + S.st.combatRegen) / 5
+  local function want(id)
+    local this, best, n = ns.SpellRank(id)
+    local oom = math.floor(mana / (this.cost - regen * this.time))
+    local hpm = this.raw.hpm < 9.995 and string.format("%.2f", this.raw.hpm) or string.format("%.1f", this.raw.hpm)
+    local mark = (n > 1 and best.rank == this.rank) and "best" or (this.power < 0.995 and "downranked" or nil)
+    return { hpm, string.format("%d", math.floor(this.raw.expected + 0.5)), tostring(oom) }, mark, this
+  end
+  local function same(a, b) return table.concat(a, " ") == table.concat(b, " ") end
+  for _, c in ipairs({ { b1, 109, "Renew 9" }, { b2, 204, "Greater Heal 4" }, { b3, 601, "a macro's Prayer of Mending 1" },
+                       { bt, 301, "Bartender: Flash Heal 1" } }) do
+    local d = AB.Describe(c[1])
+    local lines, mark = want(c[2])
+    realprint("    action bar " .. c[3] .. ": " .. table.concat(d.lines, " / ") .. "  mark " .. tostring(d.mark))
+    expect(d.spell == c[2] and same(d.lines, lines) and d.mark == mark,
+      "action bar, " .. c[3] .. ": " .. table.concat(lines, " / ") .. " mark " .. tostring(mark))
+  end
+  local _, _, fh1 = want(301)
+  expect(fh1.power < 0.995, "Flash Heal 1 is downranked at 60")
+  expect(#AB.Describe(other).lines == 0, "a spell that isn't a known healing rank: nothing on its button")
+  -- each number in its colour and corner, clear of the keybind; the heal per mana green or
+  -- orange on the most efficient or a downranked rank (no square then)
+  local o = AB.buttons[b1]
+  expect(o.lines.expected.color[1] == 1 and o.lines.hpm.color[3] == 1 and o.lines.oom.color[1] < 1, "each number in its colour")
+  local ob, op = AB.buttons[bt], AB.buttons[b3]
+  expect(ob.lines.hpm.color[1] == 1 and ob.lines.hpm.color[2] < 1 and op.lines.hpm.color[2] == 1 and op.lines.hpm.color[1] < 1
+    and not (ob.mark and ob.mark.shown), "heal per mana: orange on a downranked rank, green on the most efficient, no square")
+  bars.hpm = false; AB.Refresh()
+  expect(ob.mark and ob.mark.shown and AB.Describe(bt).mark == "downranked" and #AB.Describe(bt).lines == 2,
+    "heal per mana off: the mark is a square in its corner")
+  bars.hpm = true; AB.Refresh()
+  expect(not ob.mark.shown, "and back on the number")
+  -- a macro's name hides under the numbers, and comes back when they go
+  b3.Name = { alpha = 1, SetAlpha = function(self, a) self.alpha = a end }
+  AB.Refresh()
+  expect(b3.Name.alpha == 0, "a macro's name hides under the numbers")
+  -- heal per second on: four lines, smaller
+  bars.hps = true; AB.Refresh()
+  local this = ns.SpellRank(109)
+  local d = AB.Describe(b1)
+  expect(#d.lines == 4 and d.hps == string.format("%d", math.floor(this.raw.hps + 0.5)) and o.lines.hps.font[2] == 10,
+    "heal per second on: four lines, " .. table.concat(d.lines, " / "))
+  bars.hps = false; AB.Refresh()
+  -- marks off
+  bars.best, bars.downranked = false, false; AB.Refresh()
+  expect(AB.Describe(bt).mark == nil and AB.Describe(b1).mark == nil, "marks off: no corner marks")
+  bars.best, bars.downranked = true, true; AB.Refresh()
+  -- your mana changes: casts until out of mana follows, a few times a second
+  mana = 2000
+  local f = frames[#frames]
+  for _, fr in ipairs(frames) do if fr.events.UNIT_POWER_UPDATE then f = fr end end
+  f.scripts.OnEvent(f, "UNIT_POWER_UPDATE", "player")
+  AB.Tick(0.25)
+  expect(AB.Describe(b1).oom == tostring(want(109)[3]), "casts until out of mana follows your mana: " .. AB.Describe(b1).oom)
+  -- your mana hidden in combat: through the game's curve, the same number
+  local secret = setmetatable({}, { __eq = function() error("compared a secret") end })
+  local realSecret = issecretvalue
+  issecretvalue = function(v) return v ~= nil and rawequal(v, secret) end
+  UnitPower = function() return secret end
+  C_CurveUtil = { CreateCurve = function()
+    local c = { pts = {} }
+    function c:SetType() end
+    function c:ClearPoints() self.pts = {} end
+    function c:AddPoint(x, y) self.pts[#self.pts + 1] = { x, y } end
+    function c:Eval(x)
+      local p = self.pts
+      if x <= p[1][1] then return p[1][2] end
+      for i = 2, #p do
+        if x <= p[i][1] then return p[i - 1][2] + (p[i][2] - p[i - 1][2]) * (x - p[i - 1][1]) / (p[i][1] - p[i - 1][1]) end
+      end
+      return p[#p][2]
+    end
+    return c
+  end }
+  Enum.LuaCurveType = { Linear = 0 }
+  UnitPowerPercent = function(_, _, _, curve) return curve:Eval(mana / S.st.manaPool) end
+  AB.Refresh()
+  expect(AB.Describe(b1).oom == tostring(want(109)[3]) and AB.Describe(b2).oom == tostring(want(204)[3]),
+    "secret mana: casts until out of mana through the curve, " .. AB.Describe(b1).oom .. " and " .. AB.Describe(b2).oom)
+  mana = 30
+  AB.Refresh()
+  expect(AB.Describe(b2).oom == "0", "secret mana, too little for a cast: 0")
+  -- a hidden spell ID: the button keeps what it showed, no error
+  local keep = AB.Describe(b1).lines[1]
+  slots[1] = { "spell", secret }
+  AB.Refresh()
+  expect(AB.Describe(b1).lines[1] == keep, "a secret spell ID on a button: it keeps its numbers")
+  issecretvalue, C_CurveUtil, UnitPowerPercent, Enum.LuaCurveType = realSecret, nil, nil, nil
+  mana = 5000; UnitPower = function() return mana end
+  slots[1] = { "spell", 109 }
+  -- the button gets another spell, or none
+  slots[1] = nil
+  AB.Tick(0.5)
+  expect(#AB.Describe(b1).lines == 0, "a button emptied: its numbers go")
+  slots[1] = { "spell", 109 }
+  AB.Tick(0.5)
+  expect(#AB.Describe(b1).lines == 3, "a spell put back: its numbers come back")
+  -- off: nothing anywhere
+  bars.show = false; AB.Refresh()
+  expect(#AB.Describe(b1).lines == 0 and AB.Describe(bt).mark == nil and b3.Name.alpha == 1,
+    "action bars off: no numbers, no marks, the macro's name back")
+  bars.show = true; AB.Refresh()
+  expect(#AB.Describe(b1).lines == 3, "and on again")
+  local errs = {}
+  for k in pairs(ns.errors or {}) do if k == "actionBars" then errs[#errs + 1] = tostring(ns.errors[k].last) end end
+  expect(#errs == 0, "action bars: no errors (" .. table.concat(errs, ", ") .. ")")
+  GetActionInfo, UnitPower = realAction, realPower
+  AB.Refresh()
 end
 
 -- inside an instance: tooltips aren't read for heals (the ones from outside are kept)
@@ -1120,8 +1253,25 @@ do
   expect(pp.shown and not tp.shown, "Potions... opens its panel beside the window")
   O.controls.TooltipOptions.scripts.OnClick(O.controls.TooltipOptions)
   expect(tp.shown and not pp.shown, "Tooltips and minimap... opens its own, the other closes")
+  local bp = O.controls["panel:actionBars"]
+  O.controls.ActionBarOptions.scripts.OnClick(O.controls.ActionBarOptions)
+  expect(bp and bp.shown and not tp.shown and not pp.shown, "Action bars... opens its own panel, the others close")
+  do
+    local bars = HolyMathDB.PRIEST.actionBars
+    local ok = true
+    for _, k in ipairs({ "barShow", "bar:expected", "bar:hpm", "bar:hps", "bar:oom", "bar:best", "bar:downranked" }) do
+      if not O.controls[k] then ok = false; realprint("missing " .. k) end
+    end
+    expect(ok, "Action bars: a switch for showing them, each number and each mark")
+    local c = O.controls["bar:hps"]
+    c:SetChecked(true); c.scripts.OnClick(c)
+    expect(bars.hps == true, "ticking Heal per second shows it")
+    c:SetChecked(false); c.scripts.OnClick(c)
+    expect(bars.hps == false, "and unticking hides it")
+    expect(not ((O.controls["bar:hpm"].Text.text or ""):find("\194\183")), "no middle dots")
+  end
   O.ShowTab("math"); O.ShowTab("settings")
-  expect(not tp.shown and not pp.shown, "another tab closes them")
+  expect(not tp.shown and not pp.shown and not bp.shown, "another tab closes them")
   realprint("    result: " .. tostring(before) .. "  " .. (O.hpsNote.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
   local row = {}
   for i = 1, #names do if names[i] ~= "" then row[#row + 1] = names[i] .. " " .. tostring(values[i]) end end

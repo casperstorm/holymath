@@ -1286,6 +1286,42 @@ local function TooltipSettings(p, x, y)
     "especially), so a downranked rank says what it really heals.", "spells")
 end
 
+-- Action bars, in a panel of their own: the numbers on your action buttons (ActionBars.lua),
+-- each switch in its number's colour, and the corner marks.
+local function ActionBarSettings(p, x, y)
+  local AB = ns.ActionBars
+  local bars = function() return db().actionBars end
+  local function opt(id, ox, oy, label, help, key)
+    Check(p, id, x + ox, oy, label, help,
+      function() return bars()[key] ~= false end,
+      function(v) bars()[key] = v; if AB then AB.Refresh() end end)
+  end
+  Header(p, "Numbers on your action bars", x, y)
+  opt("barShow", 0, y - 24, "Show Holy Math on your action bars",
+    "Numbers on the action buttons of the healing spells you know, for the rank on the button: the same as its " ..
+    "spell tooltip (before overheal, on your target). Blizzard's bars, Bartender4, ElvUI and Dominos.", "show")
+  local help = {
+    expected = "What the rank heals in one cast, with crits (a shield: what it absorbs).",
+    hpm = "Heal per mana: the expected heal over the spell's mana cost. Green on your most efficient rank, " ..
+      "orange on a downranked one (the marks below).",
+    hps = "Heal per second: the expected heal over its cast time (or the global cooldown).",
+    oom = "How many times you can cast it back to back with the mana you have now, counting the mana you " ..
+      "regenerate while casting (Meditation). Cooldowns aren't counted.",
+  }
+  local oy = y - 48
+  for _, n in ipairs(AB and AB.NUMBERS or {}) do
+    opt("bar:" .. n.key, 18, oy, AB.Hex(n.color) .. n.name .. "|r |cff9d9d9d(" .. n.where .. ")|r", help[n.key], n.key)
+    oy = oy - 24
+  end
+  opt("bar:best", 18, oy, AB and (AB.Hex(AB.MARKS.best) .. "Mark your most efficient rank|r") or "Mark your most efficient rank",
+    "The heal per mana in green on the rank that heals the most per mana (the spell tooltip's green rank); " ..
+    "a green square in the top left corner when the heal per mana is switched off.", "best")
+  opt("bar:downranked", 18, oy - 24, AB and (AB.Hex(AB.MARKS.downranked) .. "Mark a downranked rank|r") or "Mark a downranked rank",
+    "The heal per mana in orange on a rank that gets less of your healing power because it is low for your " ..
+    "level (12 levels past the next rank); an orange square when the heal per mana is switched off. " ..
+    "Your most efficient rank stays green.", "downranked")
+end
+
 ---------------------------------------------------------------------------
 -- Profiles (Core.lua ns.Profiles): top right of the window, on both tabs.
 --   Profile  [ 3 bounces  v ]
@@ -1504,7 +1540,7 @@ local function Build()
   -- The Stats tab, built like the Consumables and Math tabs: controls on top, a grey line,
   -- one inset holding a table in two columns, the Math tab's gold section bands,
   -- striped rows and boxed values.
-  --   Counts you as [ Best for you: Greater Heal filler v ]   [Your spells and overheal] [Tooltips and minimap...]
+  --   Counts you as [ Best for you: Greater Heal filler v ] [Action bars...] [Your spells and overheal] [Tooltips and minimap...]
   --   270 HPS  after overheal - 343 before, in a 180 s fight
   --   +--------------------------------------------+---------------------------------------------+
   --   | Worth in healing power                     | Your fight                                  |
@@ -1516,7 +1552,7 @@ local function Build()
   --   Worth: what one of a stat heals, counted in healing power ...
   local W = MATH_WIDTH - 2 * MARGIN
   local y = TOP
-  CountsAs(p, LEFT, y, 270)
+  CountsAs(p, LEFT, y, 262)
   local tipb = Button(p, "Tooltips and minimap...", 168, 22, function() O.ShowPanel("tooltips") end)
   tipb:SetPoint("TOPLEFT", p, "TOPLEFT", LEFT + W - 168, y)
   Tip(tipb, "Tooltips and minimap", "What Holy Math adds to item and spell tooltips, and its minimap button.")
@@ -1526,6 +1562,11 @@ local function Build()
   Tip(ohb, "Your spells", "Opens the Math tab at Your spells: every healing spell you know, all its ranks, " ..
     "the most efficient one, and the overheal you expect for it.")
   O.controls.YourSpells = ohb
+  local barb = Button(p, "Action bars...", 104, 22, function() O.ShowPanel("actionBars") end)
+  barb:SetPoint("RIGHT", ohb, "LEFT", -6, 0)
+  Tip(barb, "Action bars", "Numbers on your action buttons: each rank's expected heal, heal per mana, heal per " ..
+    "second and casts until out of mana, and a mark on your most efficient and downranked ranks.")
+  O.controls.ActionBarOptions = barb
 
   -- the result in a line, as the Consumables tab's "Level 52, ..."
   O.hps = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -1716,6 +1757,8 @@ local function Build()
   PotionSettings(potions, 14, -30)
   local tips = O.Panel(frame, "tooltips", "Tooltips and minimap", COL_W + 28, 220)
   TooltipSettings(tips, 14, -30)
+  local barPanel = O.Panel(frame, "actionBars", "Action bars", COL_W + 28, 236)
+  ActionBarSettings(barPanel, 14, -30)
   Check(tips, "minimap", 14, -164, "Show the minimap button",
     "A small Holy Math button on the edge of the minimap: click opens this window, right-click opens it at " ..
     "the Consumables tab, drag moves it. /hm minimap does the same as this switch.",
@@ -1726,6 +1769,8 @@ local function Build()
   local def = Button(p, "Defaults", 110, 22, function()
     local d = ns.ClassDefaults(ns.model)
     db().settings, db().rotation, db().tooltips = d.settings, d.rotation, ns.TooltipDefaults()
+    db().actionBars = ns.ActionBarDefaults()
+    if ns.ActionBars then ns.ActionBars.Refresh() end
     O.Changed(true)
   end)
   def:SetPoint("BOTTOMLEFT", MARGIN - 4, 14)
