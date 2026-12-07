@@ -73,9 +73,12 @@ end
 -- The same with your settings and a playstyle's result r (Core.lua counts what you wear
 -- with it, before the rest of the state is there).
 function ns.GearEffects(link, set, r)
+  return ns.GearEffectsOf(ns.GearItemFx(link), set, r)
+end
+-- the same for an item data row
+function ns.GearEffectsOf(it, set, r)
   local solver = ns.GearSolve
-  local it = ns.GearItemFx(link)
-  if not (solver and it and r) then return nil end
+  if not (solver and it and it.fx and r) then return nil end
   local ctx = { fl = set.fightLength, casts = {}, oh = set.overheal and set.overheal.FLASH or 0, pull = set.pullEvery,
                 potionMana = r.potions and r.potions.potionMana or 0 }
   local total = (r.fiveSecondCasts or 0) + (r.innerFocus and r.innerFocus.casts or 0)
@@ -385,6 +388,80 @@ local function Verdict(link)
 end
 ns.ItemVerdict = Verdict
 
+-- The item data's slot names as the game's slot numbers (a two-hander takes both hands).
+local DATA_SLOTS = { head = { 1 }, neck = { 2 }, shoulder = { 3 }, back = { 15 }, chest = { 5 }, wrist = { 9 },
+  hands = { 10 }, waist = { 6 }, legs = { 7 }, feet = { 8 }, finger = { 11, 12 }, trinket = { 13, 14 },
+  twohand = { 16, both = true }, mainhand = { 16 }, offhand = { 17 }, wand = { 18 } }
+
+-- An item put on in place of what you wear, for the Math tab's What if: what it changes in your
+-- stats as the item tooltips count it (its stats and effects, less those of what it replaces,
+-- and the set bonuses it completes or breaks) and its own heals a second. src: { link } (an item
+-- link) or { it } (an item data row). used: slots already taken by another item tried (a second
+-- ring goes in the other ring slot). slots: the slots to use (as chosen before).
+-- Returns { slots, over (the links it replaces), diff, heal, sets, same } or nil, why.
+function ns.ItemSwap(src, used, slots)
+  local S = ns.State()
+  if not (S and S.weights) then return nil, "no numbers yet" end
+  local base = S.weights.base
+  local it = src.it or (src.link and ns.GearItem(src.link))
+  local link = src.link
+  local fits, loc
+  if link then fits, loc = G.SlotsFor(link) else fits = it and DATA_SLOTS[it.slot] end
+  if not fits then return nil, "not something you wear" end
+  local new, newFx, newHeal
+  if src.it then
+    new = ns.GearSolve.Stats(src.it)
+    newFx, newHeal = ns.GearEffectsOf(src.it, S.input.settings, base)
+  else
+    new = G.ItemStats(link)
+    if not new then return nil, "the game hasn't loaded it yet" end
+    local ok, a, h = pcall(ns.GearEffectsFor, link, S, base)
+    if ok then newFx, newHeal = a, h end
+  end
+  newHeal = newHeal or 0
+  local itemSet = (it and it.set and it.set ~= 0 and it.set) or (link and ns.ItemSetID(link)) or nil
+  local candidates, claim = {}, nil
+  if slots then candidates[1] = slots
+  elseif fits.both then candidates[1] = { 16, 17 }
+  else
+    for _, s in ipairs(fits) do
+      if not (used and used[s]) then candidates[#candidates + 1] = { s } end
+    end
+    if #candidates == 0 then candidates[1] = { fits[1] } end
+    -- a one-hander with a two-hander on: in its place, nothing in the off hand
+    -- (it takes only the main hand: an off-hand tried with it goes in the empty off hand)
+    if fits[1] == 16 and G.TwoHanderEquipped() then candidates, claim = { { 16, 17 } }, { 16 } end
+  end
+  local setsNow = ns.WornSetCounts()
+  local fl = S.input.settings.fightLength
+  local best
+  for _, cand in ipairs(candidates) do
+    local old, links = sumStats(cand)
+    local same = links[1] ~= nil and ((link and sameItem(links[1], link))
+      or (src.it and ns.LinkKey(links[1]) == src.it.key))
+    local diff, heal = {}, newHeal
+    for _, k in ipairs(RELEVANT) do diff[k] = (new[k] or 0) - (old[k] or 0) + (newFx and newFx[k] or 0) end
+    for _, l in ipairs(links) do
+      local ok, oldFx, oldHeal = pcall(ns.GearEffectsFor, l, S, base)
+      if ok and oldFx then for k, v in pairs(oldFx) do diff[k] = (diff[k] or 0) - v end end
+      heal = heal - (ok and oldHeal or 0)
+    end
+    local sets = {}
+    if not same then
+      local after = ns.WornSetCounts(cand)
+      if itemSet then after[itemSet] = (after[itemSet] or 0) + 1 end
+      sets = ns.SetChanges(setsNow, after, castsPerSecond(base, fl))
+      for _, c in ipairs(sets) do for k, v in pairs(c.diff) do diff[k] = (diff[k] or 0) + v end end
+    end
+    local d = 0
+    if #candidates > 1 then d = (E.Compare(S.rotation, S.st, S.input, diff) or 0) + heal end
+    if not best or d > best.d then
+      best = { slots = cand, claim = claim, over = links, diff = diff, heal = heal, sets = sets, same = same, d = d }
+    end
+  end
+  return best
+end
+
 local function addItemLines(tt, link)
   ns.Count("itemHook")
   -- the Consumables tab's own tooltip: its lines instead, each time the game draws it
@@ -689,6 +766,36 @@ local function hasScript(frame, name)
   return ok and yes == true
 end
 
+-- A macro's tooltip (#showtooltip) comes as its own kind, not a spell, even when it shows
+-- one. Its spell: the button's macro as it stands now (GetMacroSpell reads [help]/[harm]
+-- and the other conditions each time the tooltip is drawn), else the tooltip's own spell
+-- line, else what the tooltip says it shows. A macro showing an item gives nothing.
+local function MacroSpell(tt, data)
+  local owner = tt.GetOwner and tt:GetOwner()
+  local AB = ns.ActionBars
+  if owner and AB and AB.SpellOfButton then
+    local id = AB.SpellOfButton(owner)
+    if id == false then return nil end   -- the client hid it
+    if id then return id end
+  end
+  local lines = type(data) == "table" and data.lines
+  if type(lines) == "table" then
+    for _, line in ipairs(lines) do
+      if type(line) == "table" then
+        local id, kind = line.tooltipID, line.tooltipType
+        if isSecret(id) or isSecret(kind) then return nil end
+        if type(id) == "number" and kind ~= nil and kind == Enum.TooltipDataType.Spell then return id end
+      end
+    end
+  end
+  if tt.GetSpell then
+    local ok, _, id = pcall(tt.GetSpell, tt)
+    if ok and not isSecret(id) and type(id) == "number" then return id end
+  end
+  return nil
+end
+ns.MacroSpell = MacroSpell
+
 function ns.HookTooltips()
   local pipeline = type(GameTooltip.ProcessInfo) == "function" and TooltipDataProcessor
     and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType
@@ -713,6 +820,14 @@ function ns.HookTooltips()
         if not ok then ns.LogError("spellTooltip", err) end
       end)
     end
+    -- macros on your action bars that show a healing spell (#showtooltip)
+    if Enum.TooltipDataType.Macro then
+      TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Macro, function(tt, data)
+        if tt ~= GameTooltip then return end
+        local ok, err = pcall(function() AddSpellLine(tt, MacroSpell(tt, data)) end)
+        if not ok then ns.LogError("spellTooltip", err) end
+      end)
+    end
   else
     if hasScript(GameTooltip, "OnTooltipSetItem") then
       GameTooltip:HookScript("OnTooltipSetItem", function(tt) AddItemLine(tt, select(2, tt:GetItem())) end)
@@ -723,6 +838,19 @@ function ns.HookTooltips()
         if not ok then ns.LogError("spellTooltip", err) end
       end)
     end
+  end
+  -- a macro on an action button, for a client that doesn't send it through the macro
+  -- post-call above: after the tooltip is set, the macro's spell (skipped when a hook
+  -- above already added it, since tt.hmSpell holds it then)
+  if hooksecurefunc and type(GameTooltip.SetAction) == "function" then
+    hooksecurefunc(GameTooltip, "SetAction", function(tt, slot)
+      local ok, err = pcall(function()
+        local AB = ns.ActionBars
+        local id = AB and AB.MacroSpellOfSlot and AB.MacroSpellOfSlot(slot)
+        if id then AddSpellLine(tt, id) end
+      end)
+      if not ok then ns.LogError("spellTooltip", err) end
+    end)
   end
   for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
     if tt and hasScript(tt, "OnTooltipCleared") then

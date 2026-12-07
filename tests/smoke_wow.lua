@@ -161,7 +161,7 @@ ItemRefTooltip = newFrame()
 
 local postCalls = {}
 TooltipDataProcessor = { AddTooltipPostCall = function(kind, fn) postCalls[kind] = fn end }
-Enum = { TooltipDataType = { Item = 0, Spell = 1 }, SpellBookSpellBank = { Player = 0 } }
+Enum = { TooltipDataType = { Item = 0, Spell = 1, Macro = 25 }, SpellBookSpellBank = { Player = 0 } }
 
 -- player -------------------------------------------------------------------
 UnitClass = function() return "Priest", "PRIEST" end
@@ -419,6 +419,65 @@ do
   HolyMathDB.PRIEST.tooltips.spells = false
   expect(#spellTip(109) == 0, "spell tooltips off: no line")
   HolyMathDB.PRIEST.tooltips.spells = true
+end
+
+-- macro tooltips (#showtooltip): the lines of the spell the button's macro casts now, so a
+-- [help] heal / [harm] nuke macro shows them on the heal and nothing on the nuke
+expect(postCalls[25] ~= nil, "macro tooltip hook registered")
+do
+  local realAction, realMacro, realOwner = GetActionInfo, GetMacroSpell, GameTooltip.GetOwner
+  local friendly = true
+  GetActionInfo = function(slot)
+    if slot == 7 then return "macro", 12 end            -- classic: the macro's index
+    if slot == 8 then return "macro", 301, "spell" end  -- newer clients: the macro's spell
+    return "spell", 107
+  end
+  GetMacroSpell = function(i) if i == 12 then return friendly and 109 or 999 end end   -- Renew, or a nuke
+  local b7, b8 = newFrame("ActionButton7"), newFrame("ActionButton8")
+  b7.action, b8.action = 7, 8
+  local owner = b7
+  GameTooltip.GetOwner = function() return owner end
+  local function tip(kind, data)
+    GameTooltip.lines = {}; GameTooltip.hmSpell = nil
+    postCalls[kind](GameTooltip, data)
+    return table.concat(GameTooltip.lines, " | ")
+  end
+  local renew, flash = tip(1, { id = 109 }), tip(1, { id = 301 })
+  expect(renew:find("Heal per mana") and flash:find("Heal per mana"), "macro: the spell tooltips to match")
+  expect(tip(25, { type = 25 }) == renew, "macro, [help]: Renew's lines, as on the spell")
+  friendly = false
+  expect(tip(25, { type = 25 }) == "", "macro, [harm]: a nuke, no lines")
+  owner = b8
+  expect(tip(25, { type = 25 }) == flash, "macro (newer client, spell in the slot): Flash Heal's lines")
+  -- not on an action button (the macro window): the tooltip's own spell line; an item's is not a spell
+  owner = newFrame()
+  expect(tip(25, { lines = { { tooltipID = 109, tooltipType = 1 } } }) == renew, "macro, no button: the tooltip's spell line")
+  expect(tip(25, { lines = { { tooltipID = 109, tooltipType = 0 } } }) == "", "macro showing an item: no lines")
+  expect(tip(25, { lines = { { tooltipID = 109 } } }) == "", "macro, a line of no kind: not taken as a spell")
+  -- the client hides the action (secret): nothing, and no error
+  local realSecret = issecretvalue
+  owner = b7
+  issecretvalue = function(v) return v == 12 end
+  expect(tip(25, { type = 25, lines = { { tooltipID = 109, tooltipType = 1 } } }) == "", "macro, hidden action: no lines")
+  issecretvalue = realSecret
+  -- Shift: the math and every rank, as on the spell
+  friendly = true
+  IsShiftKeyDown = function() return true end
+  local renewShift = tip(1, { id = 109 })
+  expect(tip(25, { type = 25 }) == renewShift and renewShift:find("Rank", 1, true), "macro, Shift: the math and every rank")
+  IsShiftKeyDown = nil
+  -- a client with no macro post-call: the SetAction hook adds it, once
+  GameTooltip.lines = {}; GameTooltip.hmSpell = nil
+  GameTooltip:SetAction(7)
+  expect(table.concat(GameTooltip.lines, " | ") == renew, "macro via SetAction: Renew's lines")
+  GameTooltip.lines = {}; GameTooltip.hmSpell = nil
+  postCalls[25](GameTooltip, { type = 25 }); GameTooltip:SetAction(7)
+  expect(table.concat(GameTooltip.lines, " | ") == renew, "macro via both hooks: the lines once")
+  GameTooltip.lines = {}; GameTooltip.hmSpell = nil
+  GameTooltip:SetAction(9)
+  expect(#GameTooltip.lines == 0, "SetAction on a spell: left to the spell post-call")
+  GetActionInfo, GetMacroSpell, GameTooltip.GetOwner = realAction, realMacro, realOwner
+  GameTooltip.lines = {}; GameTooltip.hmSpell = nil
 end
 
 -- numbers on your action bars: the spell tooltip's, on the buttons of the healing spells
@@ -862,8 +921,8 @@ expect(chk:find("ranks known, read from the game"), "/hm check: says the spells'
 expect(not chk:find("Renew 9:") and not chk:find("Greater Heal 4:"), "/hm check: Renew r9 and GH r4 agree with the game data, so aren't listed")
 expect(chk:find("Greater Heal 1: costs 320 %(game data with your talents 315%), from the game"), "/hm check: the game's cost is used (talents taken out)")
 
--- action bars: no hook of their own (the spell line comes through the tooltip
--- pipeline's Spell post-call, which action-bar spell tooltips go through too)
+-- action bars: a spell's line comes through the tooltip pipeline's Spell post-call, which
+-- action-bar spell tooltips go through too; the SetAction hook only adds a macro's
 GameTooltip.lines = {}
 GameTooltip:SetAction(1)
 expect(#GameTooltip.lines == 0, "no separate action-bar hook")
@@ -1386,6 +1445,8 @@ do
   end
   local spellLines = lines("spell")
   expect(O.mathRows[1].data.head == "Your spells", "Math tab: Your spells is its first section")
+  expect(O.wiPanel.frame.shown and O.wiPanel.search and O.mathTop == -158,
+    "Math tab: the Try gear line and its search box above the sheet (" .. tostring(O.mathTop) .. ")")
   expect(#lines("cols") == 1 and plain(lines("cols")[1].tcells[2].text) == "Heal", "Your spells: its own column titles")
   expect(#spellLines >= 6 and tonumber(spellLines[1].tcells[2].text), "Your spells: every known spell, with heal per cast")
   local ov = {}
@@ -1460,7 +1521,8 @@ do
   expect(head, "Math tab works out the fight's spells (Renew, the filler)")
   expect(hpsLine and (hpsLine .. " HPS") == plain(O.hps.text), "Math tab's HPS = the Stats tab's (" .. tostring(hpsLine) .. ")")
   expect(srcs >= 10, "Math lines know where their numbers come from (shown on hover)")
-  expect(not O.mathRows[1].cells[4], "no Source column")
+  expect(O.mathTitles[3].text == "Value" and O.mathTitles[4].text == "" and plain(O.mathRows[5].cells[4].text) == "",
+    "no What if columns while nothing is tried")
   expect(O.frame.width == 880, "the Math tab is 880 wide")
   click(O.controls["tab:settings"])
   expect(O.frame.width == 880, "... and so is the Stats tab, as the Consumables tab")
@@ -1552,6 +1614,146 @@ do
   expect(O.yourValues:IsShown(), "the bottom line shows on the Stats tab too")
   click(O.controls.ResetValues)
   expect(mine() == 0 and not O.yourValues:IsShown() and O.hps.text == hpsBefore, "Put all back: the game's values everywhere")
+  -- Try gear: items put on in place of yours (worked out in the background: at once here)
+  local P = O.wiPanel
+  local function sheetRow(label)   -- a row of the sheet, by its Item text (after the What if's spells)
+    local past = false
+    for _, row in ipairs(O.mathRows) do
+      if row.shown and row.data then
+        if row.data.head == "Your spells" then past = true end
+        if past and not row.data.head and plain(row.cells[1].text) == label then return row end
+      end
+    end
+  end
+  click(O.controls["tab:math"])
+  db.whatif = { { kind = "stat", stat = "int", n = 40 } }     -- an earlier version's change: dropped
+  O.FillMath(O.mathState)
+  expect(#db.whatif == 0 and not P.clear.shown and plain(P.hps.text) == "", "Try gear: nothing tried yet (an old stat change dropped)")
+  local S0 = ns.State()
+  local base = S0.weights.base.ehps
+  O.WhatIfAddLink("|Hitem:1001:0:|h")
+  expect(#db.whatif == 0, "Try gear: what you wear already isn't added")
+  O.WhatIfAddLink("|Hitem:1002:0:|h")
+  local c1 = db.whatif[1]
+  expect(#db.whatif == 1 and c1.slots[1] == 1 and O.wiResult and not O.wiWorking, "Try gear: a Shift-clicked item goes on in its slot, worked out")
+  local work = O.wiResult.work
+  local v = ns.ItemVerdict("|Hitem:1002:0:|h")
+  local d = work.total.ehps - work.base.ehps
+  expect(v and math.abs(d - v.rows[1].d) < 0.01 * math.abs(v.rows[1].d) + 0.05,
+    string.format("Try gear: its worth is the item tooltip's (%.2f vs %.2f)", d, v and v.rows[1].d or -1))
+  local r1 = P.rows[1]
+  expect(r1.shown and r1.remove.shown and plain(r1.alone.text) == ns.WhatIf.Signed(d, 1) and P.clear.shown,
+    "Try gear: its line, with its worth (" .. plain(r1.alone.text) .. ")")
+  local heads = {}
+  for _, hd in ipairs(P.heads) do if hd.GetText and hd.shown then heads[#heads + 1] = hd:GetText() end end
+  local spellSection = false
+  for _, row in ipairs(O.mathRows) do if row.shown and row.data and row.data.anchor == "whatif" then spellSection = true end end
+  expect(table.concat(heads, "|") == "Item|In place of|On its own|In order" and P.inset.shown and not spellSection,
+    "Try gear: the items in a table with column titles (" .. table.concat(heads, "|") .. "), no spell section")
+  expect(plain(P.hps.text):find(string.format("%.1f to %.1f HPS", base, work.total.ehps), 1, true), "Try gear: the result line (" .. plain(P.hps.text) .. ")")
+  expect(O.mathTitles[4].text == "What if" and O.mathTitles[5].text == "Change", "Try gear: the sheet gets What if and Change columns")
+  local hpsSheet = sheetRow("Healing per second")
+  expect(hpsSheet and tonumber(plain(hpsSheet.cells[4].text)) == math.floor(work.total.ehps + 0.5),
+    "Try gear: the sheet's fight shows its HPS beside yours (" .. tostring(hpsSheet and plain(hpsSheet.cells[4].text)) .. ")")
+  expect(O.hps.text == hpsBefore, "Try gear: your own HPS is untouched")
+  -- search: type, pick a result
+  local found = O.WhatIfSearch("of healing")
+  expect(#found > 0 and #found <= 12, "Try gear: search finds items by name (" .. #found .. ")")
+  local headItem
+  for _, it in ipairs(ns.GearData.items) do if it.slot == "head" and it.lvl <= 60 and it.H then headItem = it; break end end
+  P.search:SetText(headItem.name:sub(1, 12))
+  P.search.scripts.OnTextChanged(P.search)
+  local hit
+  for _, b in ipairs(P.results) do if b.shown and b.it == headItem then hit = b end end
+  expect(P.resultBox.shown and hit, "Try gear: typing shows matching items under the box")
+  hit.scripts.OnClick(hit)
+  expect(#db.whatif == 1 and db.whatif[1].key == headItem.key and P.search:GetText() == "",
+    "Try gear: a second head item takes the first one's place")
+  O.WhatIfAddLink("|Hitem:1003:0:|h")
+  work = O.wiResult.work
+  local sum = work.base.ehps
+  for _, l in ipairs(work.lines) do sum = sum + l.dOrder end
+  expect(#db.whatif == 2 and math.abs(sum - work.total.ehps) < 1e-6, "Try gear: two items; In order adds up to the change in HPS")
+  GameTooltip.lines = {}
+  P.barHover.scripts.OnEnter(P.barHover)
+  expect(table.concat(GameTooltip.lines, " / "):find(" = " .. string.format("%.1f", work.total.ehps), 1, true), "Try gear: the result line's hover shows the sum")
+  P.rows[2].remove.scripts.OnClick(P.rows[2].remove)
+  expect(#db.whatif == 1 and not P.rows[2].shown, "Try gear: the cross takes an item off")
+  -- in combat a change waits for the fight's end
+  local realCombat, realAfter, later = InCombatLockdown, C_Timer.After, {}
+  InCombatLockdown = function() return true end
+  C_Timer.After = function(_, fn) later[#later + 1] = fn end
+  O.WhatIfAddLink("|Hitem:1002:0:|h")
+  local n = #later
+  for i = 1, n do later[i]() end            -- still in combat: it waits again
+  expect(plain(P.hps.text):find("after the fight") and O.wiWorking and n >= 1 and #later > n,
+    "Try gear: in combat it waits for the fight's end")
+  InCombatLockdown, C_Timer.After = realCombat, realAfter
+  later[#later]()
+  expect(not O.wiWorking and P.rows[1].shown and plain(P.rows[1].alone.text) ~= "...", "Try gear: ... and works it out after")
+  P.clear.scripts.OnClick(P.clear)
+  expect(#db.whatif == 0 and O.mathTitles[3].text == "Value" and O.mathTitles[4].text == "" and O.hps.text == hpsBefore,
+    "Try gear: Clear takes every item off, the sheet is yours again")
+  expect(not P.inset.shown and not P.heads[1].shown, "Try gear: no table with nothing tried")
+  local rings = {}
+  for _, it in ipairs(ns.GearData.items) do if it.slot == "finger" and it.H and #rings < 2 then rings[#rings + 1] = it end end
+  O.WhatIfAddItem({ it = rings[1] }); O.WhatIfAddItem({ it = rings[2] })
+  expect(#db.whatif == 2 and db.whatif[1].slots[1] ~= db.whatif[2].slots[1], "Try gear: a second ring goes in the other ring slot")
+  -- a staff on: a one-hander and an off-hand tried together both go in its place
+  P.clear.scripts.OnClick(P.clear)
+  ITEMS["|Hitem:2011:0:|h"] = { loc = "INVTYPE_2HWEAPON", lines = { "Test Staff", "+30 Intellect" } }
+  ITEMS["|Hitem:2012:0:|h"] = { loc = "INVTYPE_WEAPON", lines = { "Test Dagger", "+12 Intellect" } }
+  ITEMS["|Hitem:2013:0:|h"] = { loc = "INVTYPE_HOLDABLE", lines = { "Test Orb", "+10 Intellect" } }
+  ITEMS["|Hitem:2014:0:|h"] = { loc = "INVTYPE_2HWEAPON", lines = { "Test Staff 2", "+40 Intellect" } }
+  local invNow = GetInventoryItemLink
+  GetInventoryItemLink = function(u, slot)
+    if slot == 16 then return "|Hitem:2011:0:|h[Test Staff]|h" elseif slot == 17 then return nil end
+    return invNow(u, slot)
+  end
+  O.WhatIfAddLink("|Hitem:2012:0:|h")
+  local mh = db.whatif[1]
+  expect(#db.whatif == 1 and #mh.slots == 2 and mh.claim and #mh.claim == 1 and mh.diff.int == -18
+    and plain(P.rows[1].over.text):find("Test Staff, off hand empty", 1, true),
+    "Try gear: a one-hander in place of your staff, the off hand empty (" .. plain(P.rows[1].over.text) .. ")")
+  -- +: an enchant on it, its worth counted
+  local r1 = P.rows[1]
+  expect(mh.encRow == "weapon" and r1.plus.shown, "Try gear: a weapon gets a + for an enchant")
+  O.WhatIfEnchantMenu(1, r1.plus)
+  local names = {}
+  for _, b in ipairs(P.encBox.buttons) do if b.shown then names[#names + 1] = plain(b.name.text) .. " " .. plain(b.what.text) end end
+  expect(P.encBox.shown and #names >= 2 and plain(P.encBox.buttons[1].what.text) ~= "",
+    "Try gear: the + lists the slot's enchants, best first, each with its worth (" .. table.concat(names, ", ") .. ")")
+  local dBefore = O.wiResult.work.lines[1].d
+  local mi
+  for _, b in ipairs(P.encBox.buttons) do if b.shown and plain(b.name.text) == "Mighty Intellect" then mi = b end end
+  mi.scripts.OnClick(mi)
+  expect(not P.encBox.shown and db.whatif[1].ench == 2568 and db.whatif[1].diff.int == 4
+    and plain(r1.name.text):find("+ Mighty Intellect", 1, true) and O.wiResult.work.lines[1].d > dBefore,
+    "Try gear: an enchant picked: +22 intellect on it, shown by its name, worth more (" .. plain(r1.name.text) .. ")")
+  O.WhatIfEnchantMenu(1, r1.plus)
+  expect(plain(P.encBox.buttons[1].name.text) == "No enchant", "Try gear: ... and the menu can take it off")
+  P.encBox.buttons[1].scripts.OnClick(P.encBox.buttons[1])
+  expect(db.whatif[1].ench == nil and db.whatif[1].diff.int == -18, "Try gear: no enchant again")
+  -- Shift-click a tried item: into chat, not tried again
+  local realIns2, realShift2, linked = ChatEdit_InsertLink, IsShiftKeyDown, nil
+  ChatEdit_InsertLink = function(l) linked = l; return true end
+  IsShiftKeyDown = function() return true end
+  r1.scripts.OnClick(r1)
+  ChatEdit_InsertLink, IsShiftKeyDown = realIns2, realShift2
+  expect(linked and linked:find("item:2012", 1, true) and #db.whatif == 1, "Try gear: Shift-click a tried item links it in chat (" .. tostring(linked) .. ")")
+  local headIt
+  for _, it in ipairs(ns.GearData.items) do if it.slot == "head" and it.H then headIt = it; break end end
+  expect(O.WhatIfChatLink({ id = headIt.id, name = headIt.name, q = headIt.q, link = "item:" .. headIt.id }):find("|h[" .. headIt.name .. "]|h", 1, true),
+    "Try gear: an item from the search links with its name")
+  O.WhatIfAddLink("|Hitem:2013:0:|h")
+  local oh = db.whatif[2]
+  expect(#db.whatif == 2 and db.whatif[1] == mh and oh.slots[1] == 17 and oh.diff.int == 10
+    and not plain(P.rows[1].over.text):find("off hand empty", 1, true),
+    "Try gear: an off-hand tried with it goes in the empty off hand, both in the staff's place")
+  O.WhatIfAddLink("|Hitem:2014:0:|h")
+  expect(#db.whatif == 1 and db.whatif[1].diff.int == 10, "Try gear: a two-hander takes the place of both")
+  GetInventoryItemLink = invNow
+  P.clear.scripts.OnClick(P.clear)
   click(O.controls.YourSpells)
   expect(O.panes.math:IsShown() and O.mathAnchors.spells == 0, "Stats tab's 'Your spells' opens the sheet at Your spells")
   click(O.controls["tab:settings"])

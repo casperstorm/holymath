@@ -8,8 +8,8 @@
                    the user knowing it once tainted the Group Finder's menu
                    (ADDON_ACTION_BLOCKED on Search(), 20 Nov 2026).
        button      UIPanelButtonTemplate (Defaults, bottom left, as in the game's options)
-     Tabs: Stats (the fight, tooltips, the result; key "settings"), Consumables (Consumables.lua), Math (Your
-     spells first). No playstyle to choose: Holy Math counts the best one for you
+     Tabs: Stats (the fight, tooltips, the result; key "settings"), Consumables (Consumables.lua), Math (the What if
+     on top, WhatIfUI.lua; then Your spells). No playstyle to choose: Holy Math counts the best one for you
      (Core.lua); the Stats tab says which.
      Profiles: a dropdown at the top right, on both tabs (ProfileControls).
        typing      InputBoxTemplate (the Math tab's cells)
@@ -453,6 +453,11 @@ local MATH_COLS = {   -- title, x, width, justify; then the revert icon
   { "Item", 0, 176, "LEFT" }, { "Formula", 176, 520, "LEFT" }, { "Value", 696, 90, "RIGHT" },
 }
 local REVERT_X = 790
+-- With a What if (any change in its list): your value, the what-if's and the difference.
+local WI_COLS = {
+  { "Item", 0, 176, "LEFT" }, { "Formula", 176, 340, "LEFT" }, { "Now", 516, 90, "RIGHT" },
+  { "What if", 606, 90, "RIGHT" }, { "Change", 696, 90, "RIGHT" },
+}
 -- Your spells (the sheet's first section) splits the Formula column into its own
 -- columns; a spell's overheal sits in the Value column, as a setting.
 local SPELL_COLS = {   -- title, x, width, justify, help
@@ -496,7 +501,8 @@ local function Box(row)
   return b
 end
 local function PlaceBox(b, row, h)
-  local x, w = MATH_COLS[3][2] + 3, MATH_COLS[3][3] - 6
+  local cols = row.cols or MATH_COLS
+  local x, w = cols[3][2] + 3, cols[3][3] - 6
   local y, bh = -2, h - 4
   local function at(t, tx, ty, tw, th)
     if not t then return end
@@ -523,6 +529,10 @@ local function MathTip(owner, row)
   local r = row.data
   if not (r and GameTooltip) or r.head or r.note then return end
   GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  if r.tipFn then
+    r.tipFn(GameTooltip)
+    return GameTooltip:Show()
+  end
   if r.tbl == "cols" then
     GameTooltip:SetText("Your spells", 1, 1, 1)
     for _, c in ipairs(SPELL_COLS) do GameTooltip:AddLine(c[1] .. ": " .. c[5], nil, nil, nil, true) end
@@ -561,19 +571,14 @@ local function MathRow(i)
   row.hline = Flat(row, "BORDER", 1, 1, 1, 0.09)
   if row.hline then row.hline:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0); row.hline:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0); row.hline:SetHeight(1) end
   row.vlines = {}
-  for n = 2, #MATH_COLS + 1 do
-    local x = MATH_COLS[n] and MATH_COLS[n][2] or (MATH_COLS[#MATH_COLS][2] + MATH_COLS[#MATH_COLS][3])
+  for _ = 1, #WI_COLS do
     local v = Flat(row, "BORDER", 1, 1, 1, 0.07)
-    if v then
-      v:SetPoint("TOPLEFT", row, "TOPLEFT", x, 0)
-      v:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", x, 0)
-      v:SetWidth(1)
-    end
+    if v then v:SetWidth(1) end
     row.vlines[#row.vlines + 1] = v
   end
   row.box = Box(row)
   row.cells = {}
-  for n, c in ipairs(MATH_COLS) do
+  for n, c in ipairs(WI_COLS) do
     local fs = Cell(row, c[2] + PAD, -3, c[3] - 2 * PAD, c[4])
     if fs.SetWordWrap then fs:SetWordWrap(n == 2) end      -- formulas wrap; the rest stay on one line
     row.cells[n] = fs
@@ -597,7 +602,6 @@ local function MathRow(i)
   row.hl = hl
   -- the value cell: click to type, right-click to put back
   local vb = CreateFrame("Button", nil, row)
-  vb:SetPoint("TOPLEFT", row, "TOPLEFT", MATH_COLS[3][2], 0)
   vb:SetSize(MATH_COLS[3][3], ROW_GAP)
   if vb.RegisterForClicks then vb:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
   vb:SetScript("OnClick", function(_, button)
@@ -630,12 +634,71 @@ local function MathRow(i)
   return row
 end
 
+-- A row's columns: the sheet's own, or the What if's (your value, the what-if's, the change).
+local function LayoutRow(row, cols)
+  if row.cols == cols then return end
+  row.cols = cols
+  for n, c in ipairs(WI_COLS) do
+    local fs, col = row.cells[n], cols[n]
+    if fs.ClearAllPoints then fs:ClearAllPoints() end
+    if col then
+      fs:SetPoint("TOPLEFT", row, "TOPLEFT", col[2] + PAD, -3)
+      fs:SetWidth(col[3] - 2 * PAD)
+      if fs.SetJustifyH then fs:SetJustifyH(col[4]) end
+    else
+      fs:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -3)
+      fs:SetWidth(1)
+    end
+    if not col then fs:SetText("") end
+  end
+  for n, v in ipairs(row.vlines) do
+    if v then
+      local col = cols[n + 1]
+      local x = col and col[2] or (n == #cols and (cols[#cols][2] + cols[#cols][3])) or nil
+      if v.ClearAllPoints then v:ClearAllPoints() end
+      if x then
+        v:SetPoint("TOPLEFT", row, "TOPLEFT", x, 0)
+        v:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", x, 0)
+      end
+      v.inUse = x ~= nil
+    end
+  end
+  local vb = row.valueBtn
+  if vb.ClearAllPoints then vb:ClearAllPoints() end
+  vb:SetPoint("TOPLEFT", row, "TOPLEFT", cols[3][2], 0)
+  vb:SetWidth(cols[3][3])
+end
+-- the lines between a row's columns, on or off
+local function ShowLines(row, on)
+  for _, v in ipairs(row.vlines) do Vis(v, on and v.inUse) end
+end
+
 local function textHeight(fs)
   local h = fs.GetStringHeight and fs:GetStringHeight() or 0
   return (type(h) == "number" and h > 0) and h or 12
 end
 
+function O.LayoutTitles(cols)
+  local top = O.mathTop or MATH_TOP
+  if not O.mathTitles or (O.titleCols == cols and O.titleTop == top) then return end
+  O.titleCols, O.titleTop = cols, top
+  for n, fs in ipairs(O.mathTitles) do
+    local c = cols[n]
+    if fs.ClearAllPoints then fs:ClearAllPoints() end
+    if c then
+      fs:SetPoint("TOPLEFT", O.mathPane, "TOPLEFT", LEFT + c[2] + PAD, top + 15)
+      fs:SetWidth(c[3] - 2 * PAD)
+      if fs.SetJustifyH then fs:SetJustifyH(c[4]) end
+      fs:SetText(c[1])
+    else
+      fs:SetPoint("TOPLEFT", O.mathPane, "TOPLEFT", LEFT, top + 15)
+      fs:SetText("")
+    end
+  end
+end
+
 local function BuildMathPane(pane)
+  O.mathPane = pane
   local W = MATH_WIDTH - 2 * MARGIN
   local y = TOP
   Header(pane, "How the numbers are worked out", LEFT, y)
@@ -643,22 +706,19 @@ local function BuildMathPane(pane)
     "right-click it or its arrow to put it back. Hover a line for where its number comes from.|r",
     "GameFontHighlightSmall", LEFT, y - 18, W)
   O.mathListW = W - SCROLL_W
-  -- column titles, like a sheet's
-  for _, c in ipairs(MATH_COLS) do
-    Cell(pane, LEFT + c[2] + PAD, MATH_TOP + 15, c[3] - 2 * PAD, c[4], "GameFontNormalSmall"):SetText(c[1])
+  -- column titles, like a sheet's (with a What if: Now, What if and Change)
+  O.mathTitles = {}
+  for n in ipairs(WI_COLS) do
+    O.mathTitles[n] = Cell(pane, LEFT + PAD, MATH_TOP + 15, 10, "LEFT", "GameFontNormalSmall")
   end
+  O.LayoutTitles(MATH_COLS)
   local under = Flat(pane, "BORDER", 1, 0.82, 0, 0.35)
-  if under then under:SetPoint("TOPLEFT", pane, "TOPLEFT", LEFT, MATH_TOP); under:SetSize(O.mathListW, 1) end
+  if under then under:SetSize(O.mathListW, 1) end
+  O.mathUnder = under
   -- the table (its column titles too) in the game's dark inset, as the Stats and Consumables tabs'
   local inset = try("Frame", pane, "InsetFrameTemplate")
-  if inset then
-    inset:SetPoint("TOPLEFT", pane, "TOPLEFT", LEFT - 4, MATH_TOP + 22)
-    inset:SetSize(W + 8, 22 + HEIGHT + MATH_TOP - MATH_BOTTOM + 6)
-    O.mathInset = inset
-  end
+  O.mathInset = inset
   local sf = try("ScrollFrame", pane, "UIPanelScrollFrameTemplate") or CreateFrame("ScrollFrame", nil, pane)
-  sf:SetPoint("TOPLEFT", pane, "TOPLEFT", LEFT, MATH_TOP)
-  sf:SetSize(O.mathListW, HEIGHT + MATH_TOP - MATH_BOTTOM)
   sf.scrollBarHideable = true
   if not sf.ScrollBar and sf.EnableMouseWheel then
     sf:EnableMouseWheel(true)
@@ -672,6 +732,31 @@ local function BuildMathPane(pane)
   child:SetSize(O.mathListW, ROW_GAP)
   if sf.SetScrollChild then sf:SetScrollChild(child) end
   O.mathScroll, O.mathChild, O.mathRows = sf, child, {}
+  -- the What if's controls between the line above and the sheet (WhatIfUI.lua); the sheet under them
+  local h = O.BuildWhatIfPanel and O.BuildWhatIfPanel(pane, LEFT, TOP - 36, W) or 0
+  O.PlaceSheet(h)
+end
+
+-- The sheet (its column titles, inset and scroll) under the What if panel, h pixels tall.
+function O.PlaceSheet(h)
+  local W = MATH_WIDTH - 2 * MARGIN
+  local top = (h and h > 0) and (TOP - 36 - h - 6 - 22) or MATH_TOP
+  if O.mathTop == top then return end
+  O.mathTop = top
+  local pane = O.mathPane
+  local function at(f, x, y)
+    if not f then return end
+    if f.ClearAllPoints then f:ClearAllPoints() end
+    f:SetPoint("TOPLEFT", pane, "TOPLEFT", x, y)
+  end
+  at(O.mathUnder, LEFT, top)
+  if O.mathInset then
+    at(O.mathInset, LEFT - 4, top + 22)
+    O.mathInset:SetSize(W + 8, 22 + HEIGHT + top - MATH_BOTTOM + 6)
+  end
+  at(O.mathScroll, LEFT, top)
+  O.mathScroll:SetSize(O.mathListW, HEIGHT + top - MATH_BOTTOM)
+  O.LayoutTitles(O.titleCols or MATH_COLS)
 end
 
 -- One edit box for the whole sheet, moved onto the cell you click (the rows are
@@ -702,8 +787,9 @@ function O.MathEdit(row)
   eb.row, eb.shown3 = row, row.cells[3].text or (row.cells[3].GetText and row.cells[3]:GetText())
   if eb.SetParent then eb:SetParent(row) end
   if eb.ClearAllPoints then eb:ClearAllPoints() end
-  eb:SetPoint("TOPLEFT", row, "TOPLEFT", MATH_COLS[3][2] + 8, 0)   -- the template's frame reaches ~5 px past its text
-  eb:SetSize(MATH_COLS[3][3] - 14, math.max(18, row.h or ROW_GAP))
+  local cols = row.cols or MATH_COLS
+  eb:SetPoint("TOPLEFT", row, "TOPLEFT", cols[3][2] + 8, 0)   -- the template's frame reaches ~5 px past its text
+  eb:SetSize(cols[3][3] - 14, math.max(18, row.h or ROW_GAP))
   if eb.SetFrameLevel and row.GetFrameLevel then eb:SetFrameLevel(row:GetFrameLevel() + 5) end
   eb:SetText(E.MathEditText(e.unit, e.raw))
   row.cells[3]:SetText("")
@@ -797,17 +883,36 @@ function O.FillMath(S)
     rows = { { note = "Could not work this out (/hm dump saves the error)." } }
   end
   if #rows == 0 then rows = { { note = "No numbers yet." } } end
+  -- the What if: its panel above the sheet, its numbers beside yours
+  local wiRows, values, wide = {}, nil, false
+  if O.WhatIfRows then
+    local okW, a, b, c = pcall(O.WhatIfRows, S, rows)
+    if okW then wiRows, values, wide = a, b, c elseif ns.LogError then ns.LogError("whatif", a) end
+  end
+  if #wiRows > 0 or values then
+    local all = {}
+    for _, r in ipairs(wiRows) do all[#all + 1] = r end
+    for i, r in ipairs(rows) do
+      local v = values and values[i]
+      if v then r.wiValue, r.wiChange = v.value, v.change end
+      all[#all + 1] = r
+    end
+    rows = all
+  end
+  local cols = wide and WI_COLS or MATH_COLS
+  O.LayoutTitles(cols)
   local y, stripe = 0, 0
   O.mathAnchors = {}
   for i, r in ipairs(rows) do
     local row = O.mathRows[i] or MathRow(i)
     row.data = r
+    LayoutRow(row, (r.tbl or r.head or r.note) and MATH_COLS or cols)
     for _, c in ipairs(row.cells) do c:SetText("") end
     row.wide:SetText("")
     local h
     local data = not (r.head or r.note)
     Vis(row.band, r.head); Vis(row.hline, data or r.head)
-    for _, v in ipairs(row.vlines) do Vis(v, data) end
+    ShowLines(row, data)
     row.valueBtn:Hide(); row.resetBtn:Hide()
     -- rows are reused as the page changes: the spell table's bits start off
     for _, tc in ipairs(row.tcells) do tc:SetText("") end
@@ -827,14 +932,14 @@ function O.FillMath(S)
       stripe = 0
       Vis(row.stripe, false); ShowBox(row.box, false)
     elseif r.tbl == "cols" then
-      -- Your spells' column titles (hover: what each one means)
+      -- column titles inside a section (Your spells); hover: what each one means
       Vis(row.stripe, false); ShowBox(row.box, false)
-      for _, v in ipairs(row.vlines) do Vis(v, true) end
+      ShowLines(row, true)
       local c = row.cells
       c[1]:SetText("|cffffd100Spell|r"); c[3]:SetText("|cffffd100Overheal|r")
+      for n, col in ipairs(SPELL_COLS) do row.tcells[n]:SetText("|cffffd100" .. col[1] .. "|r") end
       if c[1].ClearAllPoints then c[1]:ClearAllPoints() end
       c[1]:SetPoint("TOPLEFT", PAD, -3); c[1]:SetWidth(MATH_COLS[1][3] - 2 * PAD)
-      for n, col in ipairs(SPELL_COLS) do row.tcells[n]:SetText("|cffffd100" .. col[1] .. "|r") end
       h = ROW_GAP + 2
       stripe = 0
     elseif r.note then
@@ -849,6 +954,10 @@ function O.FillMath(S)
       local mine = e and e.orig ~= nil
       c[1]:SetText((r[1]:gsub("^%s+", ""))); c[2]:SetText("|cffc8c8c8" .. r[2] .. "|r")
       c[3]:SetText(mine and ("|cff66bbff" .. r[3] .. "|r") or ("|cffffffff" .. r[3] .. "|r"))
+      if wide and not r.tbl then
+        c[4]:SetText(r.wiValue and ("|cff66bbff" .. r.wiValue .. "|r") or "")
+        c[5]:SetText(r.wiChange or "")
+      end
       row.src = r[4]
       -- sub-lines (two leading spaces) sit indented under their line
       if c[1].ClearAllPoints then c[1]:ClearAllPoints() end

@@ -16,6 +16,7 @@ Models\Priest.lua
 Models\GearSolve.lua
 Models\ConsumableData.lua
 Models\ConsumableRank.lua
+Models\WhatIf.lua
 Models\PriestMath.lua
 Models\PaladinData.lua
 Models\Paladin.lua
@@ -26,4 +27,5 @@ ActionBars.lua
 Core.lua
 Options.lua
 Consumables.lua
+WhatIfUI.lua
 Minimap.lua

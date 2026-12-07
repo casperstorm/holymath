@@ -133,6 +133,23 @@ local function spellOf(slot)
   return nil
 end
 
+-- The spell a button casts now (a macro's too, its [help]/[harm] read as it stands), for the
+-- macro tooltips in Tooltips.lua. nil: not an action button, or no spell; false: hidden.
+function AB.SpellOfButton(b)
+  if type(b) ~= "table" then return nil end
+  local slot = actionOf(b)
+  if not slot then return nil end
+  return spellOf(slot)
+end
+
+-- The spell a macro in an action slot casts now; nil when the slot holds no macro.
+function AB.MacroSpellOfSlot(slot)
+  if not GetActionInfo or isSecret(slot) or type(slot) ~= "number" then return nil end
+  local ok, kind = pcall(GetActionInfo, slot)
+  if not ok or isSecret(kind) or kind ~= "macro" then return nil end
+  return spellOf(slot) or nil
+end
+
 ---------------------------------------------------------------------------
 -- Drawing
 ---------------------------------------------------------------------------

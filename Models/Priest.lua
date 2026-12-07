@@ -54,6 +54,9 @@ E.TALENT_NAMES = {
   renewedHope = "Renewed Hope", holyBinding = "Holy Binding",
 }
 
+-- Talents that teach a spell (the What if counts the spell's highest rank for your level).
+E.TALENT_TEACHES = { penance = "PENANCE", prayerOfMending = "POM" }
+
 -- Short names for /hm set oh <spell> <percent>
 E.OVERHEAL_ALIASES = { renew = "RENEW", pws = "PWS", gh = "GH", poh = "POH", penance = "PENANCE",
                        flash = "FLASH", nova = "NOVA", pom = "POM", lesser = "LESSER", heal = "HEAL",

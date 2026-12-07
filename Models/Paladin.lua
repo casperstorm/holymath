@@ -61,6 +61,11 @@ E.TALENT_NAMES = {
   divineFavor = "Divine Favor", holyShock = "Holy Shock", lightsVigil = "Light's Vigil", oathOfLight = "Oath of Light",
 }
 
+-- Talents that teach a spell (the What if counts the spell's highest rank for your level).
+E.TALENT_TEACHES = { holyShock = "SHOCK", lightsVigil = "VIGIL" }
+-- Talents whose crit is on the character sheet already (the What if moves it with the rank).
+E.SHEET_CRIT_TALENTS = { "conviction" }
+
 -- Short names for /hm set oh <spell> <percent>
 E.OVERHEAL_ALIASES = { flash = "FLASH", fol = "FLASH", hl = "HL", holy = "HL", shock = "SHOCK", vigil = "VIGIL" }
 

@@ -1,5 +1,13 @@
 # Holy Math
 
+## 2.8.0
+
+- **Try gear on the Math tab.** At the top of the tab, search for an item by name or Shift-click any item link (bags, chat) while the tab is open. It goes on in place of what you wear, counted as the item tooltips count it: its stats and effects, and the set bonuses it completes or breaks.
+  - Your HPS now and with the items you're trying. Try several at once: each gets its own line with its worth on its own and in order, and the "in order" numbers add up to the change.
+  - Every number on the sheet gets a What if column and a Change column beside yours.
+  - Nothing of yours changes. Clear takes them all off, and the cross on a line takes that item off.
+- **Fixed:** macros with `#showtooltip` on your action bars now show Holy Math's lines for the spell they cast, following [help]/[harm] and the macro's other conditions.
+
 ## 2.7.0
 
 - **Numbers on your action bars.** The buttons of the healing spells you know show the rank's numbers, each in its own colour and corner, clear of the keybind:

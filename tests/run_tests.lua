@@ -2047,5 +2047,124 @@ do
   ok("paladin Consumables: every row ranked", cr and #cr.rows >= 6)
 end
 
+-- The Math tab's What if (Models/WhatIf.lua): changes tried on your fight.
+do
+  local function ok(label, cond) near(label, cond and 1 or 0, 1) end
+  local function whatIf(cls)
+    local M = dofile("Models/" .. cls .. ".lua")
+    local WI = dofile("Models/WhatIf.lua")
+    local input = M.copy(M.DEFAULTS); input.settings.fightLength = 180
+    if cls == "Priest" then input.race = { troll = true } end
+    local st = M.Derive(input)
+    local use = {}
+    for _, k in ipairs(M.BUILD_SPELLS) do use[k] = true end
+    M.ROTATIONS[M.BEST] = M.RotationFromPlaystyle(M.BuildPlaystyle(use, st, input).def)
+    local S = { st = st, input = input, rotation = M.BEST, weights = M.Weights(M.BEST, st, input), info = { how = {}, client = {} } }
+    S.t = M.Talents(input.talents, input.settings.rules)
+    S.spells = M.SpellTable(st, S.t, input.settings)
+    return M, WI, S, input
+  end
+  for _, cls in ipairs({ "Priest", "Paladin" }) do
+    local M, WI, S, input = whatIf(cls)
+    -- a talent's rank moves the game's numbers as the model would read them with that rank
+    local worst, where = 0, ""
+    for key in pairs(M.TALENT_NAMES) do
+      for r = 0, WI.TalentMax(M, key) do
+        local st2 = WI.Apply(M, S, { { kind = "talent", key = key, rank = r } }, {})
+        local i2 = M.copy(input); i2.talents[key] = r
+        local d = M.Derive(i2)
+        for _, f in ipairs({ "healing", "int", "crit", "manaPool", "combatRegen", "spirit" }) do
+          local e = math.abs((st2[f] or 0) - (d[f] or 0))
+          if e > worst then worst, where = e, key .. " " .. r .. " " .. f end
+        end
+      end
+    end
+    ok(string.format("%s what-if: every talent rank moves your stats as the game would show them (worst %.2g %s)",
+      cls, worst, where), worst < 1e-6)
+    -- the base is your fight; the In order column adds up to the total
+    local talentKey = cls == "Priest" and "divineAegis" or "holyShock"
+    local lines = { { kind = "stat", stat = "int", n = 40 }, { kind = "talent", key = talentKey, rank = cls == "Priest" and 3 or 0 },
+                    { kind = "stat", stat = "mp5", n = 20 }, { kind = "stat", stat = "spirit", n = -40, off = true } }
+    local w = WI.Work(M, S, lines, {})
+    near(cls .. " what-if: no change is your fight", w.base.ehps, S.weights.base.ehps, 1e-9)
+    local sum = w.base.ehps
+    for _, l in ipairs(w.lines) do sum = sum + (l.dOrder or 0) end
+    ok(string.format("%s what-if: In order adds up (%.2f vs %.2f), a line ticked off counts nothing", cls, sum, w.total.ehps),
+      math.abs(sum - w.total.ehps) < 1e-9 and w.count == 3 and w.lines[4].d == nil)
+    near(cls .. " what-if: the first line on its own = in order", w.lines[1].d, w.lines[1].dOrder, 1e-9)
+    -- +10 intellect is what the stat weight says (same ranks: the weight keeps them)
+    local ten = WI.Work(M, S, { { kind = "stat", stat = "int", n = 10 } }, {})
+    near(cls .. " what-if: +10 intellect = 10x its stat weight", ten.lines[1].d, 10 * S.weights.int, 0.02 * math.abs(10 * S.weights.int) + 0.05)
+    -- run as the background job runs it (a coroutine that yields): the same numbers
+    local co = coroutine.create(function() return WI.Work(M, S, lines, {}, coroutine.yield) end)
+    local res, yields = nil, 0
+    while true do
+      local okr, r = coroutine.resume(co)
+      assert(okr, r)
+      if coroutine.status(co) == "dead" then res = r; break end
+      yields = yields + 1
+    end
+    ok(string.format("%s what-if: worked out in the background, the same (%d pauses)", cls, yields),
+      yields > 0 and math.abs(res.total.ehps - w.total.ehps) < 1e-9)
+    -- the sheet with no change: every number the same as yours
+    assert(loadfile("Models/" .. cls .. "Math.lua"))(nil, { Models = { [cls:upper()] = M } })
+    local rows = M.MathPage(S)
+    local same = WI.SheetValues(rows, M.MathPage(WI.State(M, S, w.base)))
+    local diff, n = {}, 0
+    for i, v in pairs(same) do n = n + 1; if v.change and v.change ~= "" then diff[#diff + 1] = rows[i][1] end end
+    ok(string.format("%s what-if: with no change the sheet's %d numbers are yours (%s)", cls, n, table.concat(diff, ", ")),
+      n > 30 and #diff == 0)
+    local S2 = WI.State(M, S, w.total)
+    local vals = WI.SheetValues(rows, M.MathPage(S2))
+    local hpsRow
+    for i, r in ipairs(rows) do if r[1] == "Healing per second" and vals[i] then hpsRow = vals[i] end end
+    ok(string.format("%s what-if: the sheet's HPS with the changes (%s, %s)", cls, hpsRow and hpsRow.value or "?",
+      hpsRow and hpsRow.change or "?"), hpsRow and tonumber(hpsRow.value) == math.floor(w.total.ehps + 0.5))
+    ok(cls .. " what-if: its playstyle isn't left among yours", M.ROTATIONS[WI.KEY] == nil)
+  end
+  -- a teaching talent: without Holy Shock there is no Holy Shock, with it there is
+  do
+    local M, WI, S = whatIf("Paladin")
+    S.input.settings.known = { HL = 9, FOL = 6, SHOCK = 1 }
+    local without = WI.Run(M, S, { { kind = "talent", key = "holyShock", rank = 0 } }, {})
+    ok("paladin what-if: without the Holy Shock talent the spell goes", without and without.input.settings.known.SHOCK == nil
+      and S.input.settings.known.SHOCK == 1)
+  end
+  -- a consumable: its stats in place of the one of its row you have on, as the Consumables tab counts it
+  do
+    local M, WI, S = whatIf("Priest")
+    local C = dofile("Models/ConsumableData.lua")
+    local CR = dofile("Models/ConsumableRank.lua")
+    local owl, mage
+    for _, it in ipairs(C.items) do
+      if it.name == "Greater Mageblood Elixir" then mage = it end
+      if it.name == "Mageblood Elixir" then owl = it end
+    end
+    local ctx = { D = C, active = { elixirMp5 = owl } }
+    local st = WI.Apply(M, S, { { kind = "item", id = mage.id } }, ctx)
+    near("priest what-if: Greater Mageblood over Mageblood is +8 MP5", st.mp5 - S.st.mp5, 8, 1e-9)
+    local st0 = WI.Apply(M, S, { { kind = "item", row = "elixirMp5" } }, ctx)
+    near("priest what-if: no MP5 elixir takes yours off (-12 MP5)", st0.mp5 - S.st.mp5, -12, 1e-9)
+    local w = WI.Work(M, S, { { kind = "item", id = mage.id } }, ctx)
+    local d = M.ConsumableCompare(S.rotation, S.st, S.input, CR.Diff(mage, ctx.active), S.weights.base)
+    near(string.format("priest what-if: a consumable is worth what the Consumables tab says (%.2f)", d), w.lines[1].d, d, 0.01 * math.abs(d) + 0.05)
+    ok("priest what-if: its words", WI.Label(M, { kind = "item", row = "elixirMp5" }, ctx, S) == "No mana elixir"
+      and WI.What(M, { kind = "item", id = mage.id }, ctx, S) == "+20 MP5, in place of your Mageblood Elixir")
+  end
+  -- the sheet's numbers read and their difference written in their own format
+  local WI = dofile("Models/WhatIf.lua")
+  local cases = { { "1,234", "1,301", "+67" }, { "18.8%", "17.9%", "-0.9%" }, { "24.5 s", "18.7 s", "-5.8 s" },
+                  { "x1.5", "x2", "+0.5" }, { "961", "961", "" }, { "Renew", "Heal", nil }, { "12%", "3 s", nil },
+                  { "2,113", "1,700", "-413" }, { "0.87", "0.86", "-0.01" } }
+  local bad = {}
+  for _, c in ipairs(cases) do
+    local got = WI.Change(c[1], c[2])
+    if got ~= c[3] then bad[#bad + 1] = c[1] .. " to " .. c[2] .. ": " .. tostring(got) end
+  end
+  ok("what-if: the change between two sheet numbers (" .. table.concat(bad, "; ") .. ")", #bad == 0)
+  ok("what-if: signs and labels", WI.Signed(-0.04, 1) == "0" and WI.Signed(2.5, 1) == "+2.5" and WI.Trim(40, 2) == "40"
+    and WI.Label({}, { kind = "stat", stat = "crit", n = 2 }) == "+2% crit")
+end
+
 print(string.format("\n%d passed, %d failed", passes, fails))
 os.exit(fails == 0 and 0 or 1)
