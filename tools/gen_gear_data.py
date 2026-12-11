@@ -52,6 +52,59 @@ BOTH, PRIEST_ONLY, PALADIN_ONLY = 3, 1, 2
 
 SIDES = {"A": 1, "H": 2}   # proto Faction: 1 Alliance, 2 Horde (0: both)
 
+# Phase 1's raids opened on 9 Dec 2026 (Hyjal Summit, The Barrow Deeps, Onyxia's Lair). wowsims has
+# their items (from the client) but not yet where they drop, and holds the item level 75 ones back as
+# a later phase for want of an open-raid source. Until it has the drops: which boss drops each, by
+# item id, from wowtbc.gg's Forever loot tables (read 11 Dec 2026; their lists were still filling in:
+# Barrow Deeps' last three bosses and some Hyjal items had none). An item here is out now, and
+# wowsims' own sources win where it has any.
+RAID_DROPS = {
+    'Hyjal Summit': {
+        'Bandalar': [18202, 278202, 278203, 278204, 278205, 278206, 278207, 278208, 278209, 278210, 278211, 278212, 278213, 278214, 278215, 278496, 278509, 278513, 278519],
+        'Ancient of Decay': [278217, 278236, 278237, 278238, 278239, 278240, 278247, 278248, 278250, 278251, 278253, 278270, 278271, 278511, 279484, 279485, 279486],
+        'Time-Lost Battalion': [278218, 278254, 278255, 278256, 278257, 278258, 278259, 278260, 278263, 278264, 278266, 278267, 278268, 278269, 278526, 279489],
+        'Sylvestris Dusksong': [18203, 278219, 278220, 278272, 278273, 278274, 278275, 278277, 278278, 278280, 278294, 278295, 278296, 278297, 278546],
+        'Old Gloomlurker': [278226, 278227, 278413, 278414, 278416, 278417, 278418, 278419, 278420, 278421, 278422, 278424, 278425, 278426, 278503, 278508, 278510, 278514],
+        'Gharalis the Abyssal': [278228, 278428, 278430, 278431, 278432, 278433, 278434, 278435, 278436, 278438, 278439, 278440, 278441, 278442, 278504, 279491, 280206],
+        'Kathris the Haunted': [278229, 278449, 278450, 278453, 278463],
+        'Elder Minderel': [278312, 278314, 278315, 278316, 278317, 278318, 278319, 278320, 278480, 278542],
+        'Anara Chillwind': [278221, 278299, 278300, 278301, 278302, 278303, 278304, 278305, 278306, 278307, 278308, 278309, 278310, 278311, 278500, 278524],
+        'Tracker Stillwind': [278224, 278389, 278390, 278412, 278451],
+        'Council of Thorns': [278455],
+        'The Wild King': [280213],
+        'Nythus the Dreambound': [278394, 278395, 278405, 278429, 278461, 278464, 278473, 278474, 278475],
+    },
+    'The Barrow Deeps': {
+        'Chillhowl': [18204, 278555, 278607, 278611, 278615, 278616, 278656, 278657, 278666, 279493],
+        'Khalith the Dreadspinner': [278659, 278660, 278664, 278934, 278935, 278936, 278938, 278939, 278942, 279496],
+        'Elder Tangleclaw': [278668, 278669, 278947, 278958, 278959, 278960, 278961, 278962, 278963, 279497],
+        'Well of Sorrow': [278661, 278928, 278929, 278930, 278931, 278932, 278933],
+        'Amethrax': [278614, 278658, 278662, 278914, 278918, 278919, 278920, 278921],
+        'Trash': [278992, 279511, 279512],
+    },
+    "Onyxia's Lair": {
+        'Onyxia': [17064, 17068, 17075, 17078, 18205, 18813, 228162, 228165, 228166, 278548, 278549, 278550, 278551, 278552, 278553, 279047],
+    },
+}
+# The raid tier sets' pieces come from tokens ("Corrupted Helm/Pauldrons/Chestguard/Boots of the
+# Warden/Sentinel/Harbinger"): each slot's tokens drop from one boss, whichever class they are for.
+# The gloves' and legs' tokens weren't in the loot tables yet.
+TIER_TOKENS = {
+    ('Hyjal Summit', 'The Wild King (tier token)'): [280912, 280919, 280928, 280934, 280941],
+    ('Hyjal Summit', 'Tracker Stillwind (tier token)'): [280914, 280921, 280926, 280932, 280939],
+    ('Hyjal Summit', 'Kathris the Haunted (tier token)'): [280917, 280923, 280929, 280935, 280942],
+    ("Onyxia's Lair", 'Onyxia (tier token)'): [280918, 280924, 280930, 280936, 280937],
+}
+
+RAID_SOURCE = {}
+for _zone, _bosses in RAID_DROPS.items():
+    for _boss, _ids in _bosses.items():
+        for _id in _ids:
+            RAID_SOURCE[_id] = ((_boss + " (" + _zone + ")" if _boss != "Trash" else _zone + " (trash)"), _zone, "dungeon", 0)
+for (_zone, _boss), _ids in TIER_TOKENS.items():
+    for _id in _ids:
+        RAID_SOURCE[_id] = (_boss.replace(" (tier token)", "") + " (" + _zone + ", tier token)", _zone, "dungeon", 0)
+
 
 def source(s):
     """(text, group, kind, faction) for one source; faction 0 = both."""
@@ -312,7 +365,7 @@ def prof_of(it):
 
 items = []
 for it in d["items"]:
-    if not (1 <= (it.get("phase") or 0) <= PHASE) or it.get("reqLvl", 0) > 60:
+    if not (1 <= (it.get("phase") or 0) <= PHASE or it["id"] in RAID_SOURCE) or it.get("reqLvl", 0) > 60:
         continue
     slot, cls = slot_of(it)
     allow = it.get("classAllowlist")
@@ -356,6 +409,8 @@ for it in d["items"]:
     if not fx and not any(any(k in v for k in ("healing", "int", "spirit", "mp5")) for _, _, v in variants):
         continue
     srcs = [x for x in (source(s) for s in it.get("sources", [])) if x]
+    if not srcs and it["id"] in RAID_SOURCE:
+        srcs = [RAID_SOURCE[it["id"]]]
     per_side = {}
     restricted = it.get("factionRestriction") or 0
     if not restricted and any(x[2] == "pvp" for x in srcs):
@@ -402,6 +457,7 @@ SETS = {
     1675: {3: ({"mp5": 8}, "8 MP5"), 4: ({"proc": 200}, "5% a cast: 200 mana"), 6: ({"healing": 23}, "+23 healing")},
     182: {3: ({"healing": 18}, "+18 healing"), 5: ({"proc": 200}, "5% a cast: 200 mana"), 6: ({"mp5": 8}, "8 MP5")},
     2104: {2: ({"spirit": 10}, "+10 spirit"), 4: ({"healing": 26}, "+26 healing")},
+    2105: {4: ({"healing": 14}, "+14 healing")},     # Raiments of Conviction (Shadow T1, 1335846); its 2 hit, 21 vs Undead skipped
     2072: {2: ({"healing": 44}, "+44 healing")}, 2073: {6: ({"healing": 44}, "+44 healing")},
     2074: {6: ({"healing": 44}, "+44 healing")}, 2075: {2: ({"healing": 44}, "+44 healing")},
     549: {2: ({"healing": 23}, "+23 healing")}, 390: {6: ({"healing": 23}, "+23 healing")},

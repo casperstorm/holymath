@@ -1,5 +1,11 @@
 # Holy Math
 
+## 2.8.1
+
+- **The new raids' items.** Holy Math now knows the items from Hyjal Summit, The Barrow Deeps and Onyxia's Lair: in item tooltips, Try gear on the Math tab, and set bonuses. That includes the raid Vestments of Conviction with its Halo and Robes, which count toward the same set as the Tailoring pieces.
+- **Raiments of Conviction's 4-piece bonus counts** (+14 healing).
+- Item data updated to the game's latest (wowsims, 11 Dec): the Silithus quest rewards are in, and Elemental Focus Band and Wavefront Necklace are out until a later phase.
+
 ## 2.8.0
 
 - **Try gear on the Math tab.** At the top of the tab, search for an item by name or Shift-click any item link (bags, chat) while the tab is open. It goes on in place of what you wear, counted as the item tooltips count it: its stats and effects, and the set bonuses it completes or breaks.

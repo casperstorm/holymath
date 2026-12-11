@@ -1646,7 +1646,7 @@ do
     if not (g and g.worn) then allWorn = false end
   end
   for key, g in pairs(again.gains) do
-    if not g.worn and g.d > 0.05 then
+    if not g.worn and not g.pair and g.d > 0.05 then
       -- a shown item better than what's worn in its slot can only be another set-less swap; the pick's own items never are
       for _, it in pairs(again.items) do if it.key == key then noArrow = false end end
     end
@@ -1668,7 +1668,10 @@ do
   end
   local worst, checked = 0, 0
   for slot, it in pairs(r60.items) do
-    if it.set ~= 0 then
+    -- the slots where a set piece is worn or offered (a swap there wins or loses a bonus)
+    local setSlot = it.set ~= 0
+    for i = 1, 3 do local alt = again.alts[slot] and again.alts[slot][i]; if alt and alt.set ~= 0 then setSlot = true end end
+    if setSlot then
       for i = 1, 3 do
         local alt = again.alts[slot] and again.alts[slot][i]
         local g = alt and again.gains[alt.key]
