@@ -1,5 +1,14 @@
 # Holy Math
 
+## 2.9.0
+
+- **Enchants on item tooltips.** An enchanted item now shows three lines: the item, its enchant (for example "Enchant (+8 Int)"), and the total. Before, the enchant was left out of the number. The enchant's number is the one the Enchants tab gives, procs like Insight included. An item without an enchant keeps its one line.
+  - An enchanted item from your bags shows its enchant in place of the one on yours, and Upgrade or Downgrade follows the total.
+- **Hold Shift over an item** to see what each of its stats gives you, best first, under the item's line. Its use or proc effect and set bonuses get lines of their own, and the lines add up to the item's number. Stats that do nothing for healing, like stamina, show a dash. Over what you wear, it's what each stat's change gives.
+- **Crit elixirs in the right order.** Owl, Sages and Whale give the same 2% crit as Grizzly, so the row picked among them at random and could put Grizzly's strength first. Now their own stat counts: Owl's +25 intellect and Sages' and Whale's +25 spirit add to their number when no Arcane Intellect or Divine Spirit is on you. With those buffs on, the buff overrides the elixir's stat, so they show the same number, and the one whose stat would help you most comes first. The tooltip says whether its stat counted. Grizzly is gone from the row, since the Owl always beats it for a healer.
+- **Only consumables that are in the game.** Brilliant Mana Oil, Brilliant Wizard Oil, Mageblood Elixir and Spirit of Zanza come from Zul'Gurub and the Zandalar Tribe, which Forever doesn't have yet, so the rows no longer list them. Lesser Mana Oil now leads the weapon oil row.
+- **No more rum or stout row** on the Consumables tab.
+
 ## 2.8.1
 
 - **The new raids' items.** Holy Math now knows the items from Hyjal Summit, The Barrow Deeps and Onyxia's Lair: in item tooltips, Try gear on the Math tab, and set bonuses. That includes the raid Vestments of Conviction with its Halo and Robes, which count toward the same set as the Tailoring pieces.

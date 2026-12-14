@@ -748,6 +748,123 @@ do
   ns.ClearVerdicts()
 end
 
+-- an enchanted item: three lines, the item (the number Equipped had), the enchant (the Enchants
+-- view's number for it, in gray) and the two together; a bare item keeps its one line
+do
+  ITEMS["|Hitem:3002:0:|h"] = ITEMS["|Hitem:3002:0:|h"] or { loc = "INVTYPE_CHEST", lines = { "Beastbond Robe", "+16 Intellect", "+16 Spirit" } }
+  local realInv = GetInventoryItemLink
+  local worn = "|Hitem:3002:0:|h"
+  GetInventoryItemLink = function(u, slot) if slot == 5 then return worn end return realInv(u, slot) end
+  ns.ClearVerdicts()
+  local function tip(link)
+    GameTooltip.lines = {}; GameTooltip.fpLink = nil; GameTooltip.fakeLink = link
+    postCalls[0](GameTooltip)
+    return GameTooltip.lines
+  end
+  local function num(l) return tonumber((l or ""):match("= |c%x%x%x%x%x%x%x%x([%+%-]?[%d%.]+) HPS")) end
+  local bare = tip(worn)
+  local eq = num(bare[2])
+  expect(#bare == 2 and (bare[2] or ""):find("^  Equipped = ") and eq,
+    "a bare item you wear: just Equipped (" .. table.concat(bare, " / ") .. ")")
+  -- Major Intellect (+10 intellect, enchant 1893) on the robe you wear
+  worn = "|Hitem:3002:1893:|h"
+  ns.ClearVerdicts()
+  local L = tip(worn)
+  realprint("enchanted robe ->", table.concat(L, " / "))
+  local item, ench, total = num(L[2]), num(L[3]), num(L[4])
+  local CR, C, S = ns.ConsumableRank, ns.ConsumableData, ns.State()
+  local r = CR.RankEnchants({ E = ns.model, D = C, S = S, ids = { [5] = 1893 }, only = "chest" })
+  local want
+  for _, e in ipairs(r.rows[1].items) do if e.worn then want = e.d end end
+  expect(L[1] == "|cffffd100Holy Math|r" and (L[2] or ""):find("^  Item = |cffffffff") and item and eq and math.abs(item - eq) < 0.051,
+    "enchanted: Item, the number Equipped had (" .. tostring(L[2]) .. ")")
+  expect((L[3] or ""):find("^  Enchant %(%+10 Int%) = |cff9d9d9d") and ench and want and ench > 0 and math.abs(ench - want) < 0.051,
+    string.format("... Enchant (+10 Int) in gray, the Enchants view's number (%s, %.2f)", tostring(L[3]), want or -1))
+  expect((L[4] or ""):find("^  Total = |cffffffff") and total and math.abs(total - (item + ench)) < 0.11 and #L == 4,
+    "... Total, the two together (" .. tostring(L[4]) .. ")")
+  -- the same robe in your bags with Greater Stats (+4 intellect, +4 spirit): it is the one you
+  -- wear as far as the tooltip goes, so the lines are the worn one's, your enchant with them
+  local B = tip("|Hitem:3002:1891:|h")
+  expect(table.concat(B, " / ") == table.concat(L, " / "), "an enchanted copy in your bags: the lines of the one you wear (" .. table.concat(B, " / ") .. ")")
+  local want2
+  for _, e in ipairs(r.rows[1].items) do if e.it.id == 1891 then want2 = e.d end end
+  -- another robe in your bags, enchanted: the item, its enchant in place of yours, and the two together
+  ITEMS["|Hitem:3003:0:|h"] = { loc = "INVTYPE_CHEST", lines = { "Third Robe", "+20 Intellect", "+20 Spirit" } }
+  ns.ClearVerdicts()
+  local plainRobe = tip("|Hitem:3003:0:|h")
+  local over = num(plainRobe[2])
+  expect((plainRobe[2] or ""):find("^  Over what you wear = ") and #plainRobe == 2,
+    "a bare robe over yours: its one line, your enchant moved over (" .. table.concat(plainRobe, " / ") .. ")")
+  ns.ClearVerdicts()
+  local X = tip("|Hitem:3003:1891:|h")
+  realprint("other robe ->", table.concat(X, " / "))
+  local xi, xe, xt = num(X[2]), num(X[3]), num(X[4])
+  expect((X[2] or ""):find("^  Item = |cff40ff40%+") and xi and math.abs(xi - over) < 0.051
+    and (X[3] or ""):find("^  Enchant %(%+4 Int, %+4 Spirit%) = ") and xe and math.abs(xe - want2) < 0.051
+    and (X[4] or ""):find("^  Total = ") and xt and math.abs(xt - (xi + xe)) < 0.11,
+    "an enchanted robe from your bags: Item, its enchant in place of yours, Total (" .. table.concat(X, " / ") .. ")")
+  local verdict = xt > 0.05 and "Upgrade" or (xt < -0.05 and "Downgrade" or "No change")
+  expect(X[1]:find(verdict), "... the verdict from the total (" .. X[1] .. ")")
+  -- the same enchant as yours: nothing changes, so its one line
+  ns.ClearVerdicts()
+  local Y = tip("|Hitem:3003:1893:|h")
+  expect((Y[2] or ""):find("^  Over what you wear = ") and #Y == 2, "... with your own enchant on it: its one line (" .. table.concat(Y, " / ") .. ")")
+  -- Shift: what each stat gives, in gray under Item, best first, adding up to it; a stat that
+  -- does nothing for healing with a dash
+  ITEMS["|Hitem:3004:0:|h"] = { loc = "INVTYPE_CHEST", lines = { "Fourth Robe", "+7 Stamina", "+10 Intellect", "+8 Spirit",
+    "Equip: Increases healing done by spells and effects by up to 22." } }
+  worn = "|Hitem:3004:1893:|h"
+  ns.ClearVerdicts()
+  local realShift = IsShiftKeyDown
+  IsShiftKeyDown = function() return true end
+  local Z = tip(worn)
+  realprint("shift robe ->", table.concat(Z, " / "))
+  local zi = num(Z[2])
+  local parts, sum, last, sorted = {}, 0, math.huge, true
+  for i = 3, #Z do
+    local label, val = Z[i]:match("^    (.-) = |cff9d9d9d(.-)|r$")
+    if not label then break end
+    parts[#parts + 1] = label
+    local n = tonumber(val)
+    if n then sum = sum + n; if n > last + 1e-9 then sorted = false end; last = n end
+  end
+  local joined = table.concat(parts, ",")
+  expect((Z[2] or ""):find("^  Item = ") and #parts == 4 and joined:find("+22 Healing", 1, true) and joined:find("+10 Intellect", 1, true)
+    and joined:find("+8 Spirit", 1, true) and parts[4] == "+7 Stamina" and Z[6]:find("= |cff9d9d9d%-|r$"),
+    "Shift: a line for each stat under Item, stamina last with a dash (" .. table.concat(Z, " / ") .. ")")
+  expect(sorted and zi and math.abs(sum - zi) < 0.25, string.format("... best first, adding up to Item (%.1f / %.1f)", sum, zi or -1))
+  expect((Z[7] or ""):find("^  Enchant %(") and (Z[8] or ""):find("^  Total = ") and #Z == 8, "... then Enchant and Total as without Shift")
+  -- each stat as the model has it on its own (before the scaling that makes them add up)
+  local S2 = ns.State()
+  local hd = ns.model.Compare(S2.rotation, S2.st, S2.input, { healing = 22 })
+  local hl
+  for i = 3, 6 do if Z[i]:find("+22 Healing", 1, true) then hl = tonumber(Z[i]:match("|cff9d9d9d(.-)|r")) end end
+  expect(hl and math.abs(hl - hd) < 0.1 * hd + 0.051, string.format("... +22 healing near its worth on its own (%.2f / %.2f)", hl or -1, hd))
+  -- over what you wear: each stat's change, the stamina it loses with a dash
+  local O = tip("|Hitem:3003:0:|h")
+  realprint("shift other ->", table.concat(O, " / "))
+  local oj = table.concat(O, " / ")
+  expect((O[2] or ""):find("^  Over what you wear = ") and oj:find("    +10 Intellect = |cff9d9d9d+", 1, true)
+    and oj:find("    -22 Healing = |cff9d9d9d-", 1, true) and oj:find("    -7 Stamina = |cff9d9d9d-|r", 1, true),
+    "Shift over what you wear: what each stat's change gives (" .. oj .. ")")
+  -- let go: drawn again without them
+  local redrawn = 0
+  local realRefresh, realIsShown = GameTooltip.RefreshData, GameTooltip.IsShown
+  GameTooltip.RefreshData = function() redrawn = redrawn + 1 end
+  GameTooltip.IsShown = function() return true end
+  ns.RefreshItemTip(GameTooltip)
+  expect(redrawn == 0, "item tooltip, Shift unchanged: not drawn again")
+  IsShiftKeyDown = function() return false end
+  ns.RefreshItemTip(GameTooltip)
+  expect(redrawn == 1 and GameTooltip.fpLink == nil, "item tooltip, Shift let go: drawn again")
+  GameTooltip.RefreshData, GameTooltip.IsShown = realRefresh, realIsShown
+  local Z2 = tip(worn)
+  expect(#Z2 == 4 and (Z2[3] or ""):find("^  Enchant"), "... the three lines again (" .. table.concat(Z2, " / ") .. ")")
+  IsShiftKeyDown = realShift
+  GetInventoryItemLink = realInv
+  ns.ClearVerdicts()
+end
+
 -- a ring: of the two you wear, it says which one the number is against (the one it
 -- does best over)
 do
@@ -2366,8 +2483,8 @@ do
   expect(r and r.now > 0 and not O.consWorking, "Consumables tab: worked out on open (" .. tostring(r and r.now) .. " HPS)")
   local shownRows = {}
   for _, row in ipairs(O.consRows) do if row.shown then shownRows[#shownRows + 1] = row.def.name end end
-  expect(table.concat(shownRows, ",") == "Flask,Healing elixir,MP5 elixir,Crit elixir,Weapon oil,Food and drink,Rum or stout,Zanza buff,Potion,Rune",
-    "10 rows: flask, three elixirs, weapon oil | food and drink, rum or stout, Zanza, potion, rune (" .. table.concat(shownRows, ",") .. ")")
+  expect(table.concat(shownRows, ",") == "Flask,Healing elixir,MP5 elixir,Crit elixir,Weapon oil,Food and drink,Zanza buff,Potion,Rune",
+    "9 rows: flask, three elixirs, weapon oil | food and drink, Zanza, potion, rune (" .. table.concat(shownRows, ",") .. ")")
   local function rowNamed(n) for _, row in ipairs(O.consRows) do if row.shown and row.def.name == n then return row end end end
   local flask = rowNamed("Flask")
   expect(flask.shown and flask.icons[1].entry and flask.icons[1].entry.it.name == "Flask of Distilled Wisdom"
@@ -2444,13 +2561,14 @@ do
   -- what you have on: an elixir, a tea (a shared Well Fed buff, told by its amount), an oil
   local realAuras, realEnchant = C_UnitAuras.GetAuraDataByIndex, GetWeaponEnchantInfo
   C_UnitAuras.GetAuraDataByIndex = function(_, i)
-    return ({ { name = "Greater Cleric's Elixir", spellId = 1250926 }, { name = "Well Fed", spellId = 1249927, points = { 33 } } })[i]
+    return ({ { name = "Greater Cleric's Elixir", spellId = 1250926 }, { name = "Well Fed", spellId = 1249927, points = { 33 } },
+      { name = "Arcane Intellect", spellId = 10157 } })[i]
   end
-  GetWeaponEnchantInfo = function() return true, 1800000, 0, 2629 end
+  GetWeaponEnchantInfo = function() return true, 1800000, 0, 2625 end
   ns.MarkDirty(); O.Refresh(true)
   r = O.consResult
   expect(r.active.elixirHeal and r.active.elixirHeal.name == "Greater Cleric's Elixir"
-    and r.active.food and r.active.food.name == "Sunny Tea" and r.active.oil and r.active.oil.name == "Brilliant Mana Oil",
+    and r.active.food and r.active.food.name == "Sunny Tea" and r.active.oil and r.active.oil.name == "Lesser Mana Oil",
     "what you have on: the elixir, the tea by its amount (Sunny Tea), the oil by its enchant")
   local heb
   for _, b in ipairs(rowNamed("Healing elixir").icons) do if b.entry and b.entry.worn then heb = b end end
@@ -2475,6 +2593,23 @@ do
   mageB.scripts.OnEnter(mageB)
   expect(not table.concat(GameTooltip.lines, " "):find("In place of"), "an MP5 elixir: on top of the healing one")
   mageB.scripts.OnLeave(mageB)
+  -- the crit elixirs: the same 2% crit; Arcane Intellect on you overrides the Owl's intellect, and
+  -- no Divine Spirit lets Sages' and Whale's spirit count: they lead, then the Owl, then Mongoose
+  local critIcons = rowNamed("Crit elixir").icons
+  local critNames = {}
+  for i, b in ipairs(critIcons) do if b.entry then critNames[i] = b.entry.it.name end end
+  expect(critNames[1] == "Elixir of Sages" and critNames[2] == "Elixir of the Whale" and critNames[3] == "Elixir of the Owl"
+    and critNames[4] == "Elixir of the Mongoose" and not critNames[5],
+    "crit elixirs: Sages, Whale (spirit counts), Owl (Arcane Intellect on), Mongoose; no Grizzly (" .. table.concat(critNames, ", ") .. ")")
+  critIcons[3].scripts.OnEnter(critIcons[3])
+  local otip = table.concat(GameTooltip.lines, " | ")
+  expect(otip:find("Its %+25 intellect isn't counted: your Arcane Intellect overrides it%. Without that buff it would add %+%d"),
+    "the Owl's tooltip: its intellect isn't counted, Arcane Intellect is on (" .. otip .. ")")
+  critIcons[3].scripts.OnLeave(critIcons[3])
+  critIcons[1].scripts.OnEnter(critIcons[1])
+  otip = table.concat(GameTooltip.lines, " | ")
+  expect(otip:find("Its %+25 spirit is counted: no Divine Spirit on you"), "Sages' tooltip: its spirit counts (" .. otip .. ")")
+  critIcons[1].scripts.OnLeave(critIcons[1])
   C_UnitAuras.GetAuraDataByIndex, GetWeaponEnchantInfo = realAuras, realEnchant
 
   -- in combat: the list stays as it is

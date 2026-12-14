@@ -6,11 +6,11 @@ The maths behind a healing **priest** or **Holy Paladin** in **World of Warcraft
 
 ## What it does
 
-- **Item tooltips:** whether an item is an upgrade and how much it would raise or lower your healing per second, e.g. `Over what you wear  +16.2 HPS (+1.8%)`. Set bonuses the item completes or breaks are in the number, each with a line of its own. For rings and trinkets you get a line for each of the two you wear.
+- **Item tooltips:** whether an item is an upgrade and how much it would raise or lower your healing per second, e.g. `Over what you wear  +16.2 HPS (+1.8%)`. Set bonuses the item completes or breaks are in the number, each with a line of its own. For rings and trinkets you get a line for each of the two you wear. An enchanted item splits its number into the item, the enchant and the total. Hold Shift for what each of the item's stats gives you.
 - **Spell tooltips:** the expected heal, heal per mana and per second for every rank you know, and which rank is the most efficient. A downranked rank says what it really heals. Hold Shift for the math (base heal, healing power, talents, crits, overheal) and every rank side by side.
 - **Action bars:** numbers on the buttons of your healing spells, for the rank on the button: expected heal, heal per mana, heal per second and casts until you run out of mana, each in its own colour and corner (clear of the keybind) and each switched on or off with **Action bars...** on the Stats tab. The heal per mana turns green on your most efficient rank and orange on a downranked one. Works with Blizzard's bars, Bartender4, ElvUI and Dominos.
 - **Your HPS and stat values:** what you heal per second in a fight, and what intellect, MP5, spirit, crit and haste are worth to you right now.
-- **Consumables and enchants:** the best flask, healing, MP5 and crit elixirs, weapon oil, food or drink, rum or stout, Zanza buff, potion and rune for you, and the best enchant for each slot, ranked by what each adds to your healing.
+- **Consumables and enchants:** the best flask, healing, MP5 and crit elixirs, weapon oil, food or drink, Zanza buff, potion and rune for you, and the best enchant for each slot, ranked by what each adds to your healing.
 - **Math tab:** every number worked out step by step, with your own stats in it. Click a value to type your own. At the top, **Try gear**: search for an item or Shift-click one, and see your HPS with it on (several at once too), with every number on the sheet beside yours. Nothing of yours changes.
 
 Everything updates by itself when your gear, buffs, talents or settings change. Holy Math counts you with the best way to use the spells you know, or a playstyle you pick on the Stats tab.

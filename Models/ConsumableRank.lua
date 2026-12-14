@@ -50,11 +50,38 @@ function CR.Active(D, auras, oil)
   return active
 end
 
--- The change in stats from putting it in place of the one of its row you have on.
-function CR.Diff(it, active)
+-- A crit elixir's own stat (Owl's intellect, Sages' and Whale's spirit) that no class buff on you
+-- overrides: { int = true } and so on. The game puts Arcane Intellect's and Divine Spirit's
+-- intellect and spirit in place of the elixir's (a raid consumables guide, Discord, Dec 2026; not
+-- checked in game by Holy Math), so it counts only without them. auras: as CR.Active's.
+function CR.OwnCounts(D, auras)
+  local on = {}
+  for _, a in ipairs(auras or {}) do on[a.id] = true end
+  local counts = {}
+  for _, k in ipairs(KEYS) do
+    local over = false
+    for _, id in ipairs(D.raidBuffs and D.raidBuffs[k] or {}) do if on[id] then over = true end end
+    counts[k] = not over
+  end
+  return counts
+end
+
+-- An item's stats as they count for you: with a crit elixir's own stat where counts says so.
+function CR.StatsOf(it, counts)
+  if not (it.own and counts) then return it.stats end
+  local st = {}
+  for k, v in pairs(it.stats) do st[k] = v end
+  for k, v in pairs(it.own) do if counts[k] then st[k] = (st[k] or 0) + v end end
+  return st
+end
+
+-- The change in stats from putting it in place of the one of its row you have on. counts: which
+-- own stats of a crit elixir count (CR.OwnCounts; nil: none, as in a raid).
+function CR.Diff(it, active, counts)
   local cur = active[it.row]
+  local a, b = CR.StatsOf(it, counts), cur and CR.StatsOf(cur, counts)
   local diff = {}
-  for _, k in ipairs(KEYS) do diff[k] = (it.stats[k] or 0) - (cur and cur.stats[k] or 0) end
+  for _, k in ipairs(KEYS) do diff[k] = (a[k] or 0) - (b and b[k] or 0) end
   return diff, cur
 end
 
@@ -62,19 +89,23 @@ end
 -- the potion and rune rows. args: E, D, S (the addon state: st, input, rotation), auras, oil,
 -- yield (called between model runs, or nil). An item you have on: d is what it gives you
 -- (against none of its row), worn true; the rest: d in its place. over: against none of its
--- row, which orders the list (one that beats yours comes before it).
+-- row, which orders the list (one that beats yours comes before it). A crit elixir whose own
+-- stat a class buff on you overrides: ownD, what that stat would add without the buff, and
+-- ownBy, the stat; equal ones (the same 2% crit) are ordered by it, so Owl's intellect and Sages'
+-- and Whale's spirit come before Mongoose's agility.
 function CR.Rank(a)
   local E, D, S = a.E, a.D, a.S
   local yield = a.yield or function() end
   local level = S.st.level or 60
   local active = CR.Active(D, a.auras, a.oil)
+  local counts = CR.OwnCounts(D, a.auras)
   local t = E.Talents(S.input.talents, S.input.settings.rules, S.input.settings.overrides)
   local base = E.Rotation(S.rotation, S.st, t, S.input.settings)
   if not base then return nil, "no model for your playstyle" end
   local out = { active = active, now = base.ehps, rows = {} }
   -- what the one of a row you have on gives you: you without it (as a share of that)
   local function worth(row)
-    local d = E.ConsumableCompare(S.rotation, S.st, S.input, (CR.Diff({ row = row, stats = {} }, active)), base) or 0
+    local d = E.ConsumableCompare(S.rotation, S.st, S.input, (CR.Diff({ row = row, stats = {} }, active, counts)), base) or 0
     return -d, -d / math.max(1, base.ehps + d)
   end
   for _, row in ipairs(D.rows) do
@@ -84,13 +115,26 @@ function CR.Rank(a)
     if cur then curD, curPct = worth(row) end
     for _, it in ipairs(D.byRow[row] or {}) do
       if it.lvl <= level and it.prof == 0 then
+        local e
         if cur and cur.id == it.id then
-          list[#list + 1] = { it = it, d = curD, pct = curPct, worn = true, over = curD }
+          e = { it = it, d = curD, pct = curPct, worn = true, over = curD }
         else
-          local d, pct = E.ConsumableCompare(S.rotation, S.st, S.input, (CR.Diff(it, active)), base)
-          list[#list + 1] = { it = it, d = d or 0, pct = pct or 0, over = (d or 0) + curD }
+          local diff = CR.Diff(it, active, counts)
+          local d, pct = E.ConsumableCompare(S.rotation, S.st, S.input, diff, base)
+          e = { it = it, d = d or 0, pct = pct or 0, over = (d or 0) + curD }
         end
+        list[#list + 1] = e
         yield()
+        -- its own stat, overridden by a class buff on you: what it would add without that buff
+        for k, v in pairs(it.own or {}) do
+          if not counts[k] then
+            local diff = CR.Diff(it, active, counts)
+            diff[k] = (diff[k] or 0) + v
+            local full = E.ConsumableCompare(S.rotation, S.st, S.input, diff, base) or 0
+            e.ownD, e.ownBy = full - ((e.worn and 0) or e.d), k
+            yield()
+          end
+        end
       end
     end
     -- the one you have on is shown too, even when you couldn't pick it now (a level-1 sweet)
@@ -99,7 +143,10 @@ function CR.Rank(a)
     end
     table.sort(list, function(x, y)
       if math.abs(x.over - y.over) > 1e-6 then return x.over > y.over end
-      return x.it.lvl > y.it.lvl
+      local xo, yo = x.ownD or 0, y.ownD or 0
+      if math.abs(xo - yo) > 1e-6 then return xo > yo end
+      if x.it.lvl ~= y.it.lvl then return x.it.lvl > y.it.lvl end
+      return x.it.id < y.it.id
     end)
     out.rows[#out.rows + 1] = { row = row, items = list }
   end
@@ -178,6 +225,45 @@ function CR.ActiveEnchants(D, ids)
   return out
 end
 
+-- Taking off the enchant e on your item: the stats that go (a negative diff: its own, and its
+-- proc's average where that is in your stats already), and the input to count with then (nil:
+-- yours). Insight or Revelation on your weapon is in your stats (Core.lua): it comes off like a
+-- stat, and without Insight a point of spirit is only that point (no insightShare).
+function CR.EnchantOff(E, S, e)
+  local off, inp = {}, nil
+  if not e or e.unknown then return off, nil end
+  for k, v in pairs(e.stats or {}) do off[k] = -v end
+  local inStats = e.proc and S.st.wornProc and S.st.wornProc[e.proc]
+  if inStats then
+    for k, v in pairs(inStats) do off[k] = (off[k] or 0) - v end
+    inp = E.copy(S.input)
+    inp.insightShare = nil
+  end
+  return off, inp
+end
+
+-- One enchant as the Enchants view counts it (the item tooltips use it): e in place of cur, the
+-- one on your item there (nil or unknown: none that heals), in effective HPS; with e nil, what
+-- cur gives you, over no enchant. base: your playstyle's result now (S.weights.base).
+function CR.EnchantChange(E, S, base, cur, e)
+  local function compare(diff, input)
+    return E.ConsumableCompare(S.rotation, S.st, input or S.input, diff, base) or 0
+  end
+  local off, inp = CR.EnchantOff(E, S, cur)
+  -- a proc that isn't in your stats: what it gives you is what it would add
+  local curProc = 0
+  local procOut = cur and not cur.unknown and cur.proc and not inp
+  if procOut then curProc = compare((CR.ProcStats(E, S, cur.proc, base))) end
+  if not e then return procOut and curProc or -compare(off, inp) end
+  local diff = {}
+  for k, v in pairs(off) do diff[k] = v end
+  for k, v in pairs(e.stats or {}) do diff[k] = (diff[k] or 0) + v end
+  if e.proc then
+    for k, v in pairs(CR.ProcStats(E, S, e.proc, base)) do diff[k] = (diff[k] or 0) + v end
+  end
+  return compare(diff, inp) - curProc
+end
+
 -- Every enchant row, best first: { row, items = { { it, d, pct, worn, over } ... } }. d: what it
 -- adds in place of the one on your item there (the one on it: what that one gives you); over:
 -- what it gives over no enchant, which orders the row (so one that beats yours comes before it).
@@ -208,17 +294,8 @@ function CR.RankEnchants(a)
     -- what the one on now gives you: its stats are in yours (take them off), its proc isn't
     local curOff, curProc, inp = {}, 0, nil
     if cur and not cur.unknown then
-      for k, v in pairs(cur.stats or {}) do curOff[k] = -v end
-      local inStats = cur.proc and S.st.wornProc and S.st.wornProc[cur.proc]
-      if inStats then
-        -- Insight or Revelation on your weapon is in your stats already (Core.lua): it comes
-        -- off like a stat, and without Insight a point of spirit is only that point
-        for k, v in pairs(inStats) do curOff[k] = (curOff[k] or 0) - v end
-        inp = E.copy(S.input)
-        inp.insightShare = nil
-      elseif cur.proc then
-        curProc = compare(effective({ stats = {}, proc = cur.proc }))
-      end
+      curOff, inp = CR.EnchantOff(E, S, cur)
+      if cur.proc and not inp then curProc = compare(effective({ stats = {}, proc = cur.proc })) end
     end
     -- what the one on now gives you (none: nothing; one that gives no healing: nothing)
     local curWorth = 0

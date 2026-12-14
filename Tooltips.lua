@@ -15,6 +15,9 @@ local E = setmetatable({}, { __index = function(_, k) return ns.model and ns.mod
 local GREEN, RED, GRAY, GOLD = "|cff40ff40", "|cffff5050", "|cff9d9d9d", "|cffffd100"
 local TAG = GOLD .. "Holy Math|r"
 
+-- Hold Shift: the math (a spell's working and every rank; what each of an item's stats gives).
+local function shiftDown() return IsShiftKeyDown and IsShiftKeyDown() and true or false end
+
 local function fmtInt(n) return tostring(math.floor((n or 0) + 0.5)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "") end
 
 ---------------------------------------------------------------------------
@@ -218,6 +221,112 @@ function ns.TipValue(r, worth)
   return col .. text .. "|r"
 end
 
+-- The enchant on an item link, for the item in slot: the enchant data's row for it
+-- (ns.ConsumableData's enchants, the Enchants view's), { id, unknown = true } for one the data
+-- hasn't (it gives no healing: stamina, speed), or nil for none.
+function ns.LinkEnchant(link, slot)
+  local id = type(link) == "string" and tonumber(link:match("item:%-?%d+:(%-?%d*)") or "")
+  if not id or id == 0 then return nil end
+  local D, CR = ns.ConsumableData, ns.ConsumableRank
+  for _, e in ipairs(D and D.enchants or {}) do
+    if e.id == id and CR and CR.ENCHANT_SLOT[e.row] == slot then return e end
+  end
+  return { id = id, unknown = true }
+end
+
+-- An enchant in a few words for its tooltip line: what it gives ("+8 Int", "+4 Int, +4 Spirit"),
+-- or its proc's name (Insight).
+local ENCHANT_WORDS = { { "healing", "+%d Healing" }, { "int", "+%d Int" }, { "spirit", "+%d Spirit" },
+  { "mp5", "+%d MP5" }, { "crit", "+%d%% Crit" }, { "mana", "+%d Mana" } }
+function ns.EnchantWords(e)
+  if e.proc then return (e.proc:gsub("^%l", string.upper)) end
+  local parts = {}
+  for _, w in ipairs(ENCHANT_WORDS) do
+    local v = e.stats and e.stats[w[1]]
+    if v and v ~= 0 then parts[#parts + 1] = string.format(w[2], v) end
+  end
+  if #parts > 0 then return table.concat(parts, ", ") end
+  return (tostring(e.name or "?"):gsub("^Enchant [^%-]+%- ", ""))
+end
+
+-- An item's stats that do nothing for healing (stamina, agility, resistances), read from its
+-- text: { [the stat's words] = n }; with over (the links it replaces), what it changes: its
+-- own less theirs. Shown on Shift with a dash, so you can see they were looked at.
+local function otherOf(link)
+  local out = {}
+  if type(link) ~= "string" then return out end
+  for _, text in ipairs(G.tooltipLines(G.StripEnchant(link))) do
+    local n, name = text:match("^%+(%d+) (%a[%a ]-)$")
+    local low = name and name:lower()
+    if n and not (low == "intellect" or low == "spirit" or low:find("heal") or low:find("spell power")
+        or low:find("mana")) then
+      out[name] = (out[name] or 0) + tonumber(n)
+    end
+  end
+  return out
+end
+function ns.OtherStats(link, over)
+  local out = otherOf(link)
+  for _, l in ipairs(over or {}) do
+    for name, n in pairs(otherOf(l)) do out[name] = (out[name] or 0) - n end
+  end
+  return out
+end
+
+-- Shift's lines under Item: what each of the item's stats gives you, through the whole model, one
+-- stat at a time, then its use or proc effect and the set bonuses it makes or breaks (or holds up).
+-- Stats work together (intellect's mana is what spirit refills), so the stats and the effect are
+-- scaled to add up to the item's number with the sets' shares: a little off one at a time, never
+-- in sum. The stats that do nothing for healing come last, with no number.
+-- p: the verdict's parts. Returns { { label, d (nil: nothing for healing), set = c } ... }.
+local STAT_WORDS = { { "healing", "%s%d Healing" }, { "int", "%s%d Intellect" }, { "spirit", "%s%d Spirit" },
+  { "mp5", "%s%d MP5" }, { "crit", "%s%g%% Crit" }, { "haste", "%s%g%% Haste" } }
+local function fxWords(link)
+  local it = ns.GearItemFx and ns.GearItemFx(link)
+  local use, proc = false, false
+  for _, f in ipairs(it and it.fx or {}) do if f.use then use = true else proc = true end end
+  return (use and not proc) and "Use effect" or ((proc and not use) and "Proc effect" or "Effects")
+end
+function ns.ItemPartRows(p, link)
+  if p.rows then return p.rows end
+  local S = ns.State()
+  if not (S and S.st and S.input) then return {} end
+  local rows, sum = {}, 0
+  for _, w in ipairs(STAT_WORDS) do
+    local n = p.stats[w[1]] or 0
+    if math.abs(n) > 1e-9 then
+      local d = E.Compare(p.key, S.st, S.input, { [w[1]] = n }) or 0
+      rows[#rows + 1] = { label = string.format(w[2], n < 0 and "-" or "+", math.abs(n)), d = d }
+      sum = sum + d
+    end
+  end
+  local anyFx = (p.heal or 0) ~= 0
+  for _, v in pairs(p.fx or {}) do if math.abs(v) > 1e-9 then anyFx = true end end
+  if anyFx then
+    local d = (next(p.fx or {}) and E.Compare(p.key, S.st, S.input, p.fx) or 0) + (p.heal or 0)
+    rows[#rows + 1] = { label = fxWords(link), d = d }
+    sum = sum + d
+  end
+  local target = p.total
+  for _, c in ipairs(p.sets or {}) do target = target - (c.d or 0) end
+  local f = math.abs(sum) > 0.05 and target / sum or 1
+  if f > 0.5 and f < 2 then for _, r in ipairs(rows) do r.d = r.d * f end end
+  table.sort(rows, function(a, b) return a.d > b.d end)
+  for _, c in ipairs(p.sets or {}) do
+    local verb = p.worth and "Part of" or (c.gained and "Completes" or "Breaks")
+    rows[#rows + 1] = { label = string.format("%s %s (%d)", verb, c.name, c.n), d = c.d or 0 }
+  end
+  local names = {}
+  for name, n in pairs(p.others or {}) do if n ~= 0 then names[#names + 1] = name end end
+  table.sort(names)
+  for _, name in ipairs(names) do
+    local n = p.others[name]
+    rows[#rows + 1] = { label = string.format("%s%d %s", n < 0 and "-" or "+", math.abs(n), name) }
+  end
+  p.rows = rows
+  return rows
+end
+
 local verdictCache, baseCache = {}, {}
 function ns.ClearVerdicts() verdictCache, baseCache = {}, {} end
 
@@ -318,13 +427,20 @@ local function Verdict(link)
     local same = sameItem(links[1], link)
     local diff, any = {}, newFx ~= nil or newHeal > 0
     local heal = newHeal
+    -- kept apart for Shift's lines: the stats' change and the effects'
+    local stats, fxd = {}, {}
+    for k, v in pairs(newFx or {}) do fxd[k] = v end
     for _, k in ipairs(RELEVANT) do
-      diff[k] = (new[k] or 0) - (old[k] or 0) + (newFx and newFx[k] or 0)
+      stats[k] = (new[k] or 0) - (old[k] or 0)
+      diff[k] = stats[k] + (newFx and newFx[k] or 0)
       if (new[k] or 0) ~= 0 or (old[k] or 0) ~= 0 then any = true end
     end
     for _, l in ipairs(links) do
       local oldFx, oldHeal = effects(l, base)
-      if oldFx then any = true; for k, v in pairs(oldFx) do diff[k] = (diff[k] or 0) - v end end
+      if oldFx then
+        any = true
+        for k, v in pairs(oldFx) do diff[k] = (diff[k] or 0) - v; fxd[k] = (fxd[k] or 0) - v end
+      end
       heal = heal - oldHeal
     end
     local sets = {}
@@ -338,7 +454,8 @@ local function Verdict(link)
     local d = compare(key, base, diff, heal, sets)
     if not d then return nil end
     local pct = base.ehps > 0 and d / base.ehps or 0
-    return { d = d, pct = pct, same = same, links = links, newFx = newFx, sets = sets }
+    return { d = d, pct = pct, same = same, links = links, newFx = newFx, sets = sets,
+             parts = { key = key, stats = stats, fx = fxd, heal = heal, sets = sets, total = d } }
   end
 
   local styles = ns.TooltipStyles(S)
@@ -365,6 +482,27 @@ local function Verdict(link)
       out.rows[#out.rows + 1] = { key = key, name = r and r.name or key, d = w.d, pct = w.pct }
     end
   end
+  -- an enchant on the item (one in your bags): on it, it takes the place of the one on yours,
+  -- which the number above keeps (as if moved over). Shown when the two differ: the item, the
+  -- enchant (the Enchants view's number for it in place of yours) and the two together.
+  local CR = ns.ConsumableRank
+  if not best.same and #out.rows == 1 and not out.each and CR and CR.EnchantChange then
+    local e = ns.LinkEnchant(link, pick[1])
+    local cur = best.links[1] and ns.LinkEnchant(best.links[1], pick[1])
+    if e and not e.unknown and not (cur and cur.id == e.id) then
+      local base = baseFor(S, first)
+      local ok, ed = pcall(CR.EnchantChange, E, S, base, cur, e)
+      if ok and ed then
+        local total = out.rows[1].d + ed
+        out.enchant = { e = e, d = ed, pct = base.ehps > 0 and ed / base.ehps or 0,
+                        total = { d = total, pct = base.ehps > 0 and total / base.ehps or 0 } }
+      elseif not ok then ns.LogError("itemEnchant", ed) end
+    end
+  end
+  if not best.same and #out.rows == 1 and not out.each then
+    out.parts = best.parts
+    out.parts.others = ns.OtherStats(link, best.links)
+  end
   out.offEmpty = offEmpty and not best.same or nil
   out.hasUse = new.hasUse and not best.newFx   -- an effect the data has is in the number
   out.sets = best.sets
@@ -381,6 +519,23 @@ local function Verdict(link)
       -- a share of your healing now, which has the item in it
       out.worth = { d = d, pct = base.ehps > 0 and d / base.ehps or 0 }
       out.sets = sets
+      local own = {}
+      for _, k in ipairs(RELEVANT) do own[k] = new[k] or 0 end
+      out.parts = { key = first, stats = own, fx = fx or {}, heal = heal or 0, sets = sets, total = d, worth = true,
+                    others = ns.OtherStats(link) }
+      -- the enchant on it: Item, as above (the enchant left on), what the enchant gives you (the
+      -- Enchants view's number) and the two together. The game's stats have it in them.
+      local CR = ns.ConsumableRank
+      local _, worn = sumStats(pick)
+      local e = CR and CR.EnchantChange and ns.LinkEnchant(worn[1], pick[1])
+      if e and not e.unknown then
+        local ok, ed = pcall(CR.EnchantChange, E, S, base, e, nil)
+        if ok and ed then
+          local total = d + ed
+          out.enchant = { e = e, d = ed, pct = base.ehps > 0 and ed / base.ehps or 0,
+                          total = { d = total, pct = base.ehps > 0 and total / base.ehps or 0 } }
+        elseif not ok then ns.LogError("itemEnchant", ed) end
+      end
     end
   end
   verdictCache[link] = out
@@ -505,7 +660,43 @@ local function addItemLines(tt, link)
     elseif d < -0.05 then tt:AddLine(TAG .. ": " .. RED .. "Downgrade|r")
     else tt:AddLine(TAG .. ": " .. GRAY .. "No change|r") end
   end
-  if isSame and v.worth and math.abs(v.worth.d) >= 0.05 then
+  -- an enchant on the item: three lines, the item, the enchant in gray and the two together
+  --     Item                  10.4 HPS
+  --     Enchant (+8 Int)       4.8 HPS
+  --     Total                 15.2 HPS
+  -- Shift: under the item's line, what each of its stats gives (ns.ItemPartRows), in gray
+  --     Item                 10.4 HPS
+  --       +15 Healing         4.6
+  --       +12 Intellect       3.9
+  --       +22 Stamina           -
+  local shift = shiftDown() and v.parts ~= nil
+  tt.hmItemShift, tt.hmItemParts = shiftDown(), v.parts ~= nil
+  local function partLines(worth)
+    if not shift then return end
+    local ok, rows = pcall(ns.ItemPartRows, v.parts, link)
+    if not ok then ns.LogError("itemParts", rows); return end
+    for _, r in ipairs(rows) do
+      local val = "-"
+      if r.d then val = string.format((worth and r.d >= 0) and "%.1f" or "%+.1f", r.d) end
+      tt:AddDoubleLine("    " .. r.label, GRAY .. val .. "|r", 0.62, 0.62, 0.62, 1, 1, 1)
+    end
+  end
+  local function enchantLines(item, worth)
+    local en = v.enchant
+    tt:AddDoubleLine("  Item", value(item, worth), 1, 1, 1, 1, 1, 1)
+    partLines(worth)
+    local ev = value(en, worth)
+    if worth and en.d >= 0 then ev = ev:gsub("^|c%x%x%x%x%x%x%x%x", GRAY) end
+    tt:AddDoubleLine("  Enchant (" .. ns.EnchantWords(en.e) .. ")", ev, 0.62, 0.62, 0.62, 1, 1, 1)
+    tt:AddDoubleLine("  Total", value(en.total, worth), 1, 1, 1, 1, 1, 1)
+  end
+  if isSame and v.worth and v.enchant and math.abs(v.enchant.total.d) >= 0.05 then
+    --   Holy Math
+    --     Item / Enchant (+8 Int) / Total, then the set bonuses it holds up
+    tt:AddLine(TAG)
+    enchantLines(v.worth, true)
+    if not shift then setLines(true) end
+  elseif isSame and v.worth and math.abs(v.worth.d) >= 0.05 then
     -- what the item you wear gives you, over an empty slot; indented under the header
     -- like the game's own lists (Disenchant results)
     --   Holy Math
@@ -513,7 +704,8 @@ local function addItemLines(tt, link)
     --     Part of Vestments of the Virtuous (3)   3.1 HPS
     tt:AddLine(TAG)
     tt:AddDoubleLine("  Equipped", value(v.worth, true), 1, 1, 1, 1, 1, 1)
-    setLines(true)
+    partLines(true)
+    if not shift then setLines(true) end
   elseif isSame then
     tt:AddLine(TAG .. ": equipped")
   elseif #v.rows == 1 then
@@ -525,15 +717,23 @@ local function addItemLines(tt, link)
     -- a ring or trinket: a line for each of the two you wear, best first
     --     In place of Snake Hoop               +7.1 HPS (+0.7%)
     --     In place of Healer's Band            -3.0 HPS (-0.3%)
-    header(v.rows[1].d)
-    if v.each and #v.each > 0 then
+    header(v.enchant and v.enchant.total.d or v.rows[1].d)
+    if v.enchant then
+      -- an enchanted item from your bags: its enchant in place of yours
+      --   Holy Math: Upgrade
+      --     Item                  +2.1 HPS (+0.2%)
+      --     Enchant (+4 Int, +4 Spirit)  -1.0 HPS (-0.1%)
+      --     Total                 +1.1 HPS (+0.1%)
+      enchantLines(v.rows[1], false)
+    elseif v.each and #v.each > 0 then
       for _, e in ipairs(v.each) do
         tt:AddDoubleLine("  In place of " .. ns.ItemLinkName(e.over or nil), value(e), 1, 1, 1, 1, 1, 1)
       end
     else
       tt:AddDoubleLine("  Over what you wear", value(v.rows[1]), 1, 1, 1, 1, 1, 1)
+      partLines(false)
     end
-    setLines(false)
+    if not (shift and not (v.each and #v.each > 0)) then setLines(false) end
   else
     --   Holy Math: Upgrade
     --     Renew filler          +16.2 HPS (+1.8%)
@@ -599,9 +799,6 @@ local ORANGE, WHITE = "|cffff9933", "|cffffffff"
 -- The client can hide values in combat ("secret"): even comparing one errors, so
 -- that is checked before anything else.
 local function isSecret(v) return issecretvalue and issecretvalue(v) end
-
--- Hold Shift: the math of the rank you hover, and every rank side by side.
-local function shiftDown() return IsShiftKeyDown and IsShiftKeyDown() and true or false end
 
 -- The working of one rank, raw (before overheal, on your target), each line from the
 -- one before: the heal, with crits (and Divine Aegis), on all its targets, after overheal.
@@ -756,6 +953,21 @@ local function RefreshSpellTip(tt)
 end
 ns.RefreshSpellTip = RefreshSpellTip
 
+-- The same for an item tooltip with Shift's lines to show or take away.
+local function RefreshItemTip(tt)
+  if not (tt and tt.fpLink and tt.hmItemParts and tt.IsShown and tt:IsShown()) then return end
+  if tt.hmItemShift == shiftDown() then return end
+  tt.fpLink = nil
+  if tt.RefreshData then
+    tt:RefreshData()
+  else
+    local owner = tt.GetOwner and tt:GetOwner()
+    local onEnter = owner and owner.GetScript and owner:GetScript("OnEnter")
+    if onEnter then onEnter(owner) end
+  end
+end
+ns.RefreshItemTip = RefreshItemTip
+
 ---------------------------------------------------------------------------
 -- Hooks: the newer tooltip pipeline when GameTooltip runs it (Forever does),
 -- otherwise the classic scripts. Same checks StatCap uses.
@@ -854,7 +1066,7 @@ function ns.HookTooltips()
   end
   for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
     if tt and hasScript(tt, "OnTooltipCleared") then
-      tt:HookScript("OnTooltipCleared", function(t) t.fpLink = nil; t.hmSpell = nil end)
+      tt:HookScript("OnTooltipCleared", function(t) t.fpLink = nil; t.hmSpell = nil; t.hmItemParts = nil end)
     end
   end
   -- Shift over a spell tooltip switches it to the math and every rank (and back)
@@ -865,6 +1077,8 @@ function ns.HookTooltips()
     for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
       local ok, err = pcall(RefreshSpellTip, tt)
       if not ok then ns.LogError("spellTooltip", err) end
+      ok, err = pcall(RefreshItemTip, tt)
+      if not ok then ns.LogError("itemTooltip", err) end
     end
   end)
 end

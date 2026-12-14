@@ -2,8 +2,8 @@
      The Consumables tab: what to eat, drink and use for the most healing, worked out for your
      character as it is (level, talents, stats, the playstyle Holy Math counts you as, the fight
      on the Stats tab) by Models/ConsumableRank.lua. A row per thing you can have at once
-     (one flask; a healing, an MP5 and a crit elixir; one weapon oil; one food or drink; a rum or stout;
-     a Zanza buff; a potion; a rune), laid out as KeystoneLoot's
+     (one flask; a healing, an MP5 and a crit elixir; one weapon oil; one food or drink; a Zanza
+     buff; a potion; a rune), laid out as KeystoneLoot's
      loot window:
 
        Level 60, Renew filler, 120 s fight.
@@ -52,7 +52,6 @@ local ROWS = {
   { key = "elixirCrit", name = "Crit elixir" },
   { key = "oil", name = "Weapon oil" },
   { key = "food", name = "Food and drink" },
-  { key = "rum", name = "Rum or stout" },
   { key = "zanza", name = "Zanza buff" },
   { key = "potion", name = "Potion" },
   { key = "rune", name = "Rune" },
@@ -182,6 +181,10 @@ local function entryIcon(it)
 end
 local function entryItem(it) if it.enchant then return (it.item or 0) > 0 and it.item or nil end return it.id end
 
+-- a crit elixir's own stat, and the class buff that overrides it (ConsumableRank's CR.OwnCounts)
+local OWN_WORD = { int = "intellect", spirit = "spirit" }
+local OWN_BUFF = { int = "Arcane Intellect", spirit = "Divine Spirit" }
+
 local function valueText(d, pct, worth)
   if ns.TipValue then return ns.TipValue({ d = d, pct = pct }, worth) end
   return string.format("%+.1f HPS (%+.1f%%)", d, pct * 100)
@@ -227,6 +230,17 @@ function O.TabTipLines(tt)
   else
     local cur = r and r.active and r.active[it.row]
     tt:AddDoubleLine("  " .. (cur and ("In place of " .. cur.name) or "Over none"), valueText(e.d, e.pct), 1, 1, 1, 1, 1, 1)
+  end
+  -- a crit elixir's own stat: counted, or overridden by a class buff on you
+  for k, v in pairs(it.own or {}) do
+    local word, buff = OWN_WORD[k] or k, OWN_BUFF[k] or "a class buff"
+    if e.ownBy == k then
+      tt:AddLine(string.format("Its +%g %s isn't counted: your %s overrides it. Without that buff it would add %+.1f HPS more.",
+        v, word, buff, e.ownD or 0), 0.6, 0.6, 0.6, true)
+    else
+      tt:AddLine(string.format("Its +%g %s is counted: no %s on you (in a raid, that buff overrides it).", v, word, buff),
+        0.6, 0.6, 0.6, true)
+    end
   end
   if extra and extra.note then tt:AddLine(extra.note, 0.6, 0.6, 0.6, true) end
   tt:AddLine("Right-click: a Wowhead link (where to get it).", 0.6, 0.6, 0.6)
@@ -727,8 +741,8 @@ end
 
 local FOOT = {
   consumables = "Each row is one thing you can have at once: one flask; one healing, one MP5 and one crit elixir " ..
-    "(the crit ones' intellect or spirit is overridden by class buffs); one weapon oil; one food or drink; one rum or " ..
-    "stout; one Zanza buff; and a potion and a rune on their cooldowns; the best for you first. What each adds to your healing per second, worked out for your stats, " ..
+    "(the crit ones' intellect or spirit counts only without Arcane Intellect or Divine Spirit on you); one weapon oil; " ..
+    "one food or drink; one Zanza buff; and a potion and a rune on their cooldowns; the best for you first. What each adds to your healing per second, worked out for your stats, " ..
     "the playstyle Holy Math counts you as and your fight (Stats tab); in place of the one you have on. A gold tick: " ..
     "you have it on (a potion or rune: it's in your potion list); a white one: it's in your bags. Right-click an item " ..
     "for its Wowhead page.",

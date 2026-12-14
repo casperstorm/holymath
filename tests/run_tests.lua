@@ -1740,11 +1740,21 @@ do
   ok("Lobster Stew gives spell damage, which doesn't heal: not listed", named("Lobster Stew") == nil)
   -- a Forever raid consumables guide (Dec 2026): the crit elixirs' stat is overridden by class buffs, and
   -- their crit doesn't stack between them
-  ok("Owl, Whale and Sages: only their 2% crit, in one crit elixir row",
+  ok("Owl, Whale and Sages: their 2% crit, in one crit elixir row",
     owl.row == "elixirCrit" and owl.stats.crit == 2 and not owl.stats.int and whale.row == "elixirCrit"
     and not whale.stats.spirit and not sages.stats.spirit and sages.stats.crit == 2)
-  ok("... all listed (the same crit: get the cheapest)",
-    not owl.hidden and not whale.hidden and not sages.hidden and not named("Elixir of the Mongoose").hidden)
+  ok("... and their own stat apart (wowsims' spell rows): Owl +25 intellect, Sages and Whale +25 spirit",
+    owl.own and owl.own.int == 25 and sages.own and sages.own.spirit == 25 and whale.own and whale.own.spirit == 25)
+  ok("... Owl, Sages, Whale and Mongoose listed; Grizzly (strength) hidden: the Owl beats it",
+    not owl.hidden and not whale.hidden and not sages.hidden and not named("Elixir of the Mongoose").hidden
+    and named("Elixir of the Grizzly").hidden and not named("Elixir of the Grizzly").own)
+  ok("the class buffs that override the own stat: every rank of Arcane Intellect and Divine Spirit, Brilliance, Prayer of Spirit",
+    (function()
+      local has = {}
+      for k, ids in pairs(C.raidBuffs) do for _, id in ipairs(ids) do has[k .. id] = true end end
+      return has.int10157 and has.int23028 and has.int1459 and has.spirit27841 and has.spirit27681 and has.spirit14752
+        and not has.int27841
+    end)())
   ok("an intellect or spirit elixir alone gives nothing over the class buffs: not listed",
     named("Elixir of Greater Intellect") == nil and named("Elixir of Greater Spirit") == nil)
   ok("healing and MP5 elixirs: their own rows (they stack)",
@@ -1754,26 +1764,34 @@ do
   local juice = named("Blessed Sunfruit Juice")
   ok("a drink's mana while you sit isn't counted", juice == nil or not juice.stats.mp5)
   ok("Flask of Distilled Wisdom: 2000 maximum mana", named("Flask of Distilled Wisdom").stats.mana == 2000)
-  ok("Brilliant Wizard Oil: +36 healing and 1% spell crit", named("Brilliant Wizard Oil").stats.healing == 36
-    and named("Brilliant Wizard Oil").stats.crit == 1)
+  ok("Wizard Oil: +24 healing; Lesser Mana Oil +20 healing and 10 MP5", named("Wizard Oil").stats.healing == 24
+    and named("Lesser Mana Oil").stats.healing == 20 and named("Lesser Mana Oil").stats.mp5 == 10)
+  -- wowsims 4e7b2e4 (11 Dec 2026): Zul'Gurub and Zandalar Tribe rewards aren't in phase 1
+  ok("not in the game yet (Zul'Gurub, Zandalar Tribe): Brilliant Mana and Wizard Oil, Mageblood Elixir, Spirit of Zanza",
+    named("Brilliant Mana Oil") == nil and named("Brilliant Wizard Oil") == nil and named("Mageblood Elixir") == nil
+    and named("Spirit of Zanza") == nil)
   -- what you have on: a shared Well Fed buff told apart by its amount, an oil by its enchant
   local mage = named("Greater Mageblood Elixir")
-  local act = CR.Active(C, { { id = sunny.aura, amount = 33 }, { id = owl.aura }, { id = mage.aura } }, named("Brilliant Mana Oil").aura)
-  ok("what you have on: Sunny Tea by its amount, the Owl and Mageblood both, Brilliant Mana Oil by its enchant",
-    act.food == sunny and act.elixirCrit == owl and act.elixirMp5 == mage and act.oil and act.oil.name == "Brilliant Mana Oil")
+  local act = CR.Active(C, { { id = sunny.aura, amount = 33 }, { id = owl.aura }, { id = mage.aura } }, named("Lesser Mana Oil").aura)
+  ok("what you have on: Sunny Tea by its amount, the Owl and Mageblood both, Lesser Mana Oil by its enchant",
+    act.food == sunny and act.elixirCrit == owl and act.elixirMp5 == mage and act.oil and act.oil.name == "Lesser Mana Oil")
   local act2 = CR.Active(C, { { id = sunny.aura } })
   ok("... and with no amount to read, the strongest drink of that buff", act2.food and act2.food.name == "Sage's Tea")
   -- in place of the one of its row you have on
   local diff = CR.Diff(named("Sage's Tea"), act)
   ok("Sage's Tea over Sunny Tea: +11 healing", diff.healing == 11)
   local sd = CR.Diff(sages, act)
-  ok("Elixir of Sages in place of the Owl: nothing changes", sd.spirit == 0 and sd.int == 0 and sd.crit == 0)
+  ok("Elixir of Sages in place of the Owl, class buffs on: nothing changes", sd.spirit == 0 and sd.int == 0 and sd.crit == 0)
+  local sd2 = CR.Diff(sages, act, { int = true, spirit = true })
+  ok("... without them: +25 spirit, -25 intellect", sd2.spirit == 25 and sd2.int == -25 and sd2.crit == 0)
+  local cnt = CR.OwnCounts(C, { { id = 10157 } })
+  ok("Arcane Intellect on you: an elixir's intellect doesn't count, its spirit does", not cnt.int and cnt.spirit)
   local cd = CR.Diff(named("Greater Cleric's Elixir"), act)
   ok("Greater Cleric's Elixir with the Mageblood on: +40 healing, the MP5 kept", cd.healing == 40 and cd.mp5 == 0)
-  ok("rows: flask, three elixirs, food or drink, rum or stout, Zanza, weapon oil (no scrolls)",
-    table.concat(C.rows, ",") == "flask,elixirHeal,elixirMp5,elixirCrit,food,rum,zanza,oil"
-    and named("Spirit of Zanza").row == "zanza" and named("Gizzard Gum").stats.spirit == 25
-    and named("Kreeg's Stout Beatdown").row == "rum" and named("Kreeg's Stout Beatdown").stats.int == -5
+  ok("rows: flask, three elixirs, food or drink, Zanza, weapon oil (no scrolls, no rum or stout)",
+    table.concat(C.rows, ",") == "flask,elixirHeal,elixirMp5,elixirCrit,food,zanza,oil"
+    and named("Gizzard Gum").row == "zanza" and named("Gizzard Gum").stats.spirit == 25
+    and named("Kreeg's Stout Beatdown") == nil and named("Rumsey Rum Black Label") == nil
     and named("Scroll of Spirit IV") == nil)
   -- the ranking on a level-60 Holy priest
   local inp = E.copy(E.DEFAULTS)
@@ -1793,13 +1811,27 @@ do
     rows[row.row] = row.items
     for i = 2, #row.items do if (row.items[i].over or row.items[i].d) > (row.items[i - 1].over or row.items[i - 1].d) + 1e-9 then bad[#bad + 1] = row.row end end
   end
-  ok("level 60: ten rows, each best first (" .. table.concat(bad, ", ") .. ")", #r.rows == 10 and #bad == 0)
+  ok("level 60: nine rows, each best first (" .. table.concat(bad, ", ") .. ")", #r.rows == 9 and #bad == 0)
   ok(string.format("flask: Distilled Wisdom first, worth %.1f HPS", rows.flask[1].d),
     rows.flask[1].it.name == "Flask of Distilled Wisdom" and rows.flask[1].d > 5)
-  ok("Greater Cleric's, Greater Mageblood, Sage's Tea, Spirit of Zanza and Brilliant Mana Oil lead their rows",
+  ok("Greater Cleric's, Greater Mageblood, Sage's Tea, Cerebral Cortex Compound and Lesser Mana Oil lead their rows",
     rows.elixirHeal[1].it.name == "Greater Cleric's Elixir" and rows.elixirMp5[1].it.name == "Greater Mageblood Elixir"
-    and rows.food[1].it.name == "Sage's Tea" and rows.zanza[1].it.name == "Spirit of Zanza"
-    and rows.oil[1].it.name == "Brilliant Mana Oil")
+    and rows.food[1].it.name == "Sage's Tea" and rows.zanza[1].it.name == "Cerebral Cortex Compound"
+    and rows.oil[1].it.name == "Lesser Mana Oil")
+  -- the crit elixirs: no class buff on you, their own stat counts; with Arcane Intellect and Divine
+  -- Spirit on, the same 2% crit, ordered by what their own stat would add (Owl, Sages and Whale, Mongoose)
+  local function names(list) local t = {} for i, e in ipairs(list) do t[i] = e.it.name end return table.concat(t, ", ") end
+  local crit = rows.elixirCrit
+  ok(string.format("crit elixirs, no class buffs: Owl %.1f > Sages %.1f = Whale > Mongoose %.1f (%s)", crit[1].d, crit[2].d, crit[4].d, names(crit)),
+    crit[1].it.name == "Elixir of the Owl" and crit[2].d > crit[4].d + 1 and crit[1].d > crit[2].d + 1
+    and math.abs(crit[2].d - crit[3].d) < 1e-9 and crit[4].it.name == "Elixir of the Mongoose" and not crit[1].ownBy)
+  local rb = CR.Rank({ E = E, D = C, S = S, auras = { { id = 10157 }, { id = 27841 } } })
+  for _, row in ipairs(rb.rows) do if row.row == "elixirCrit" then crit = row.items end end
+  ok(string.format("... with Arcane Intellect and Divine Spirit: all %.1f HPS, Owl (+%.1f without the buff) first (%s)",
+      crit[1].d, crit[1].ownD or 0, names(crit)),
+    math.abs(crit[1].d - crit[4].d) < 1e-9 and crit[1].it.name == "Elixir of the Owl" and crit[1].ownBy == "int"
+    and crit[2].ownBy == "spirit" and crit[3].ownBy == "spirit" and crit[4].it.name == "Elixir of the Mongoose"
+    and crit[1].ownD > crit[2].ownD and crit[2].ownD > 0)
   ok(string.format("potions: Major Mana Potion worth %.1f HPS, and in your list", (function()
       for _, e in ipairs(rows.potion) do if e.it.name == "Major Mana Potion" then return e.d end end return 0 end)()),
     (function() for _, e in ipairs(rows.potion) do if e.it.name == "Major Mana Potion" then return e.d > 5 and e.worn end end end)())
@@ -1888,6 +1920,19 @@ do
   end
   ok(string.format("Superior Spirit on your bracers: ticked (%.1f), Healing Power counted over it (%.1f)", spi2.d, heal2.d),
     spi2.worn and math.abs(heal2.d - (val("wrist", "Enchant Bracer - Healing Power") - spi2.d)) < 0.6)
+  -- the item tooltips' enchant line (CR.EnchantChange): the list's numbers, one at a time
+  do
+    local Sx = { st = E.Derive(sin), input = sin, rotation = "renew" }
+    local bx = E.Rotation("renew", Sx.st, E.Talents(sin.talents, sin.settings.rules), sin.settings)
+    local function enc(n, row) for _, e in ipairs(C.enchants) do if e.name == n and e.row == row then return e end end end
+    local ss, hp = enc("Enchant Bracer - Superior Spirit", "wrist"), enc("Enchant Bracer - Healing Power", "wrist")
+    near("enchant line: Superior Spirit on your bracers gives what the list ticks", CR.EnchantChange(E, Sx, bx, ss, nil), spi2.d, 1e-6)
+    near("... Healing Power in its place, as the list counts it", CR.EnchantChange(E, Sx, bx, ss, hp), heal2.d, 1e-6)
+    near("... over none, as the list with nothing on", CR.EnchantChange(E, Sx, bx, nil, hp), val("wrist", "Enchant Bracer - Healing Power"), 1e-6)
+    near("... one it doesn't know (stamina) counts as none", CR.EnchantChange(E, Sx, bx, { id = 1, unknown = true }, hp),
+      val("wrist", "Enchant Bracer - Healing Power"), 1e-6)
+    near("... Insight not in your stats: what it would add", CR.EnchantChange(E, Sx, bx, enc("Enchant Weapon - Insight", "weapon"), nil), ins, 1e-6)
+  end
   -- the Enchants graph: one row as your spirit changes
   local S0 = { st = E.Derive(sin), input = sin, rotation = "renew" }
   local now = CR.CurveSpirit(S0.st)
@@ -2141,18 +2186,18 @@ do
     local owl, mage
     for _, it in ipairs(C.items) do
       if it.name == "Greater Mageblood Elixir" then mage = it end
-      if it.name == "Mageblood Elixir" then owl = it end
+      if it.name == "Lesser Mageblood Elixir" then owl = it end
     end
     local ctx = { D = C, active = { elixirMp5 = owl } }
     local st = WI.Apply(M, S, { { kind = "item", id = mage.id } }, ctx)
-    near("priest what-if: Greater Mageblood over Mageblood is +8 MP5", st.mp5 - S.st.mp5, 8, 1e-9)
+    near("priest what-if: Greater Mageblood over Lesser Mageblood is +14 MP5", st.mp5 - S.st.mp5, 14, 1e-9)
     local st0 = WI.Apply(M, S, { { kind = "item", row = "elixirMp5" } }, ctx)
-    near("priest what-if: no MP5 elixir takes yours off (-12 MP5)", st0.mp5 - S.st.mp5, -12, 1e-9)
+    near("priest what-if: no MP5 elixir takes yours off (-6 MP5)", st0.mp5 - S.st.mp5, -6, 1e-9)
     local w = WI.Work(M, S, { { kind = "item", id = mage.id } }, ctx)
     local d = M.ConsumableCompare(S.rotation, S.st, S.input, CR.Diff(mage, ctx.active), S.weights.base)
     near(string.format("priest what-if: a consumable is worth what the Consumables tab says (%.2f)", d), w.lines[1].d, d, 0.01 * math.abs(d) + 0.05)
     ok("priest what-if: its words", WI.Label(M, { kind = "item", row = "elixirMp5" }, ctx, S) == "No mana elixir"
-      and WI.What(M, { kind = "item", id = mage.id }, ctx, S) == "+20 MP5, in place of your Mageblood Elixir")
+      and WI.What(M, { kind = "item", id = mage.id }, ctx, S) == "+20 MP5, in place of your Lesser Mageblood Elixir")
   end
   -- the sheet's numbers read and their difference written in their own format
   local WI = dofile("Models/WhatIf.lua")
