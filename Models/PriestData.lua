@@ -1,5 +1,5 @@
 --[[ Holy Math - Models/PriestData.lua  (GENERATED - do not edit by hand)
-     Made by tools/gen_priest_data.py from wowsims/forever, commit 71ed493ea2a572dcdbdafc5f9d1a90cc8f5b96fe 2026-12-03.
+     Made by tools/gen_priest_data.py from wowsims/forever, commit b28de95e069b936ef47803a2a24d80c511d351cd 2026-12-16.
      The numbers are the game"s own spell data as wowsims extracted it from the Forever client.
 
      Per rank, for ONE cast on ONE target: bp = base heal at the rank"s base level bl,
@@ -20,7 +20,7 @@
 
 local _, ns = ...
 local D = {
-  source = "wowsims/forever 71ed493ea2a572dcdbdafc5f9d1a90cc8f5b96fe 2026-12-03",
+  source = "wowsims/forever b28de95e069b936ef47803a2a24d80c511d351cd 2026-12-16",
   regen = { base = 6.25, perSpirit = 0.125 },  -- mana per second from spirit: base + spirit x perSpirit
   critPerInt60 = 0.0168,  -- spell crit (percent) per point of intellect at level 60
   spells = {
@@ -71,15 +71,15 @@ local D = {
       { id = 25316, cost = 1070, lvl = 60, bl = 60, ml = 69, bp = 649, ppl = 1.6, coeff = 0.286, cast = 3000 },
     } },
     PWS = { name = "Power Word: Shield", ranks = {
-      { id = 17, cost = 45, lvl = 6, bl = 6, ml = 11, bp = 44, ppl = 0.8, coeff = 0.1, cast = 0 },
-      { id = 592, cost = 80, lvl = 12, bl = 12, ml = 17, bp = 86, ppl = 1.2, coeff = 0.1, cast = 0 },
-      { id = 600, cost = 130, lvl = 18, bl = 18, ml = 23, bp = 154, ppl = 1.6, coeff = 0.1, cast = 0 },
-      { id = 3747, cost = 175, lvl = 24, bl = 24, ml = 29, bp = 226, ppl = 2, coeff = 0.1, cast = 0 },
-      { id = 6065, cost = 210, lvl = 30, bl = 30, ml = 35, bp = 291, ppl = 2.3, coeff = 0.1, cast = 0 },
-      { id = 6066, cost = 250, lvl = 36, bl = 36, ml = 41, bp = 368, ppl = 2.6, coeff = 0.1, cast = 0 },
-      { id = 10898, cost = 300, lvl = 42, bl = 42, ml = 47, bp = 470, ppl = 3, coeff = 0.1, cast = 0 },
-      { id = 10899, cost = 355, lvl = 48, bl = 48, ml = 53, bp = 591, ppl = 3.4, coeff = 0.1, cast = 0 },
-      { id = 10900, cost = 425, lvl = 54, bl = 54, ml = 59, bp = 749, ppl = 3.9, coeff = 0.1, cast = 0 },
+      { id = 17, cost = 45, lvl = 6, bl = 6, ml = 11, bp = 57, ppl = 1, coeff = 0.1, cast = 0 },
+      { id = 592, cost = 80, lvl = 12, bl = 12, ml = 17, bp = 112, ppl = 1.6, coeff = 0.1, cast = 0 },
+      { id = 600, cost = 130, lvl = 18, bl = 18, ml = 23, bp = 200, ppl = 2.1, coeff = 0.1, cast = 0 },
+      { id = 3747, cost = 175, lvl = 24, bl = 24, ml = 29, bp = 294, ppl = 2.6, coeff = 0.1, cast = 0 },
+      { id = 6065, cost = 210, lvl = 30, bl = 30, ml = 35, bp = 378, ppl = 3, coeff = 0.1, cast = 0 },
+      { id = 6066, cost = 250, lvl = 36, bl = 36, ml = 41, bp = 478, ppl = 3.4, coeff = 0.1, cast = 0 },
+      { id = 10898, cost = 300, lvl = 42, bl = 42, ml = 47, bp = 564, ppl = 3.6, coeff = 0.1, cast = 0 },
+      { id = 10899, cost = 355, lvl = 48, bl = 48, ml = 53, bp = 680, ppl = 3.9, coeff = 0.1, cast = 0 },
+      { id = 10900, cost = 425, lvl = 54, bl = 54, ml = 59, bp = 801, ppl = 4.2, coeff = 0.1, cast = 0 },
       { id = 10901, cost = 500, lvl = 60, bl = 60, ml = 65, bp = 928, ppl = 4.3, coeff = 0.1, cast = 0 },
     } },
     POM = { name = "Prayer of Mending", ranks = {
@@ -96,10 +96,10 @@ local D = {
       { id = 27801, cost = 750, lvl = 60, bl = 60, ml = 66, bp = 311, ppl = 0.9, coeff = 0.107, cast = 0 },
     } },
     PENANCE = { name = "Penance", ranks = {
-      { id = 402174, cost = 150, lvl = 30, bl = 30, ml = 39, bp = 378, ppl = 2.61, coeff = 0.57, cast = 2000 },
-      { id = 1240720, cost = 220, lvl = 40, bl = 40, ml = 49, bp = 600, ppl = 2.94, coeff = 0.57, cast = 2000 },
-      { id = 1240721, cost = 270, lvl = 50, bl = 50, ml = 59, bp = 804, ppl = 3.81, coeff = 0.57, cast = 2000 },
-      { id = 1316995, cost = 385, lvl = 60, bl = 60, ml = 60, bp = 1275, ppl = 0, coeff = 0.57, cast = 2000 },
+      { id = 402174, cost = 150, lvl = 30, bl = 30, ml = 39, bp = 756, ppl = 2.61, coeff = 0.57, cast = 2000 },
+      { id = 1240720, cost = 220, lvl = 40, bl = 40, ml = 49, bp = 1200, ppl = 2.94, coeff = 0.57, cast = 2000 },
+      { id = 1240721, cost = 270, lvl = 50, bl = 50, ml = 59, bp = 1608, ppl = 3.81, coeff = 0.57, cast = 2000 },
+      { id = 1316995, cost = 385, lvl = 60, bl = 60, ml = 60, bp = 2550, ppl = 0, coeff = 0.57, cast = 2000 },
     } },
   },
   timing = {  -- seconds: cd = its own cooldown, dur = how long it lasts, lockout = Weakened Soul
@@ -126,7 +126,7 @@ local D = {
     renewedHope = { 2, 4, 6, 8, 10 },
     holyBinding = { 50 },
     renewedHopeCut = { 1, 2, 3, 4, 5 },
-    soulWarding = { 15 },
+    soulWarding = { 60 },
     soulWardingCd = { 4 },
     divineAegisCap = { 20, 20, 20 },
   },

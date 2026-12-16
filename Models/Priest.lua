@@ -51,7 +51,7 @@ E.TALENT_NAMES = {
   inspiration = "Inspiration", improvedHealing = "Improved Healing",
   litanyOfLight = "Litany of Light", spiritualGuidance = "Spiritual Guidance",
   spiritualHealing = "Spiritual Healing", prayerOfMending = "Prayer of Mending",
-  renewedHope = "Renewed Hope", holyBinding = "Holy Binding",
+  renewedHope = "Renewed Hope", holyBinding = "Holy Binding", powerInfusion = "Power Infusion",
 }
 
 -- Talents that teach a spell (the What if counts the spell's highest rank for your level).
@@ -213,7 +213,12 @@ local function talentMult(key, t)
 end
 
 local function costMult(key, t)
-  if key == "PWS"     then return 1 - t.soulWarding - t.mentalAgility end
+  -- Soul Warding and Mental Agility are two percent cost rows on the shield, which the game
+  -- multiplies (wowsims spell_mod.go: two SPELLMOD_COST percent rows multiply). The sheet adds them.
+  if key == "PWS" then
+    if t.costStack == "multiply" then return (1 - t.soulWarding) * (1 - t.mentalAgility) end
+    return 1 - t.soulWarding - t.mentalAgility
+  end
   if key == "RENEW"   then return 1 - t.mentalAgility - t.litany end
   if key == "GH" or key == "HEAL" or key == "LESSER" or key == "PENANCE" then return 1 - t.impHealing - t.litany end
   if key == "POM"     then return 1 - t.litany - t.impHealing - t.mentalAgility end
@@ -325,17 +330,17 @@ E.DEFAULTS = {
                   naturalAggression = false },
   race = { human = true, dwarf = false, gnome = false, troll = false },
   settings = {
-    fightLength = 300, pullEvery = 600, pomHits = 4, groupHits = 5, innervate = false, majorManaPotions = true, cheapManaPotions = false,
+    fightLength = 300, pullEvery = 600, pomHits = 3, groupHits = 5, innervate = false, majorManaPotions = true, cheapManaPotions = false,
     manaTidesInGroup = 1, powerInfusionOut = false, includeInspiration = true,
     tankArmor = 6000, tankRawDTPS = 1200, inspirationIntoTank = 0.8,
-    overheal = { RENEW = 0.25, PWS = 0, GH = 0.25, POH = 0.35, PENANCE = 0.25, BH = 0.25,
+    overheal = { RENEW = 0.25, PWS = 0.15, GH = 0.25, POH = 0.35, PENANCE = 0.25, BH = 0.25,
                  FLASH = 0.25, NOVA = 0.45, POM = 0.15, LESSER = 0.25, HEAL = 0.25,
                  -- Holy Binding's heal on you (Flash Heal on another target): you are rarely hurt
                  SELF = 0.85 },
     -- Litany of Light: share of a heal's casts that follow a DIFFERENT heal. Rotations work
     -- it out from their own spell mix; this is only used when a spell is looked at alone.
     litanyAlternation = 0.5,
-    shieldWasteV2 = true,  -- new settings start with no shield waste (see E.MigrateSettings)
+    shieldWasteV2 = true, defaultsV3 = true,  -- see E.MigrateSettings (Models/Engine.lua)
     imperfectPlay = 0.8, -- the sheet's factor for downtime you actually use under the 5-second rule
   },
 }
@@ -392,6 +397,11 @@ function talentsFrom(tr, rules)
       renewedHope = tr.renewedHope or 0,
       renewedHopeCrit = curve("renewedHope", tr.renewedHope) / 100,
       renewedHopeCut = curve("renewedHopeCut", tr.renewedHope),   -- seconds each heal takes off Weakened Soul
+      -- Power Infusion (16 Dec 2026): it also lands on you, so it is cast on cooldown and
+      -- your healing (shields too) is 20% more for its 15 s (see E.Rotation)
+      powerInfusion = (tr.powerInfusion or 0) > 0 and 0.2 or 0,
+      costStack = "multiply",                                     -- PW:Shield's cost cuts (see costMult)
+      penanceTalent = (tr.penance or 0) > 0 and 1 or 0,           -- for playstyles that need it (requires)
     }
   end
   return {   -- the sheet's values
@@ -835,15 +845,19 @@ function E.ManaParts(st, t, set)
   local piN = max(1, fl / 180)
   -- Power Infusion costs 20% of base mana (the game data; 275 at 60); the sheet says 250
   local piCost = (set.rules or E.RULES).table == "sheet" and 250 or math.floor(0.2 * E.BaseMana(st.level) + 0.5)
+  -- Mana Tide Totem: 290 a tick on the sheet, 363 since 16 Dec 2026 (25% more)
+  local tideTick = (set.rules or E.RULES).table == "sheet" and 290 or 363
+  -- with the talent you cast it on cooldown (it buffs you as well); without, only if you say you do
+  local piOn = set.powerInfusionOut or (t and (t.powerInfusion or 0) > 0)
   return {
     { key = "pool", mana = st.manaPool },
     { key = "mp5", mana = ticks * st.mp5, ticks = ticks, per = st.mp5 },
     { key = "casting", mana = ticks * st.combatRegen, ticks = ticks, per = st.combatRegen },
     { key = "potions", mana = pots.mana, n = pots.sheet and pots.sheet.n or pots.count,
       per = pots.sheet and pots.sheet.per or nil, plan = pots },
-    { key = "manaTide", mana = tideN * set.manaTidesInGroup * 290 * 4, n = tideN * set.manaTidesInGroup, per = 290 * 4 },
+    { key = "manaTide", mana = tideN * set.manaTidesInGroup * tideTick * 4, n = tideN * set.manaTidesInGroup, per = tideTick * 4 },
     { key = "innervate", mana = innN * innEach, n = set.innervate and innN or 0, per = innEach },
-    { key = "powerInfusion", mana = set.powerInfusionOut and -piCost * piN or 0, n = set.powerInfusionOut and piN or 0, per = -piCost },
+    { key = "powerInfusion", mana = piOn and -piCost * piN or 0, n = piOn and piN or 0, per = -piCost },
   }
 end
 
@@ -1156,6 +1170,17 @@ function rotationPass(rotKey, st, t, set)
     out.raw = out.raw + ifCasts * (h + da)
     out.eff = out.eff + ifEff
     out.innerFocus = { casts = ifCasts, rank = pohRank, eff = ifEff, perCast = h, aegis = da }
+  end
+
+  -- Power Infusion (16 Dec 2026): it lands on you too, so with the talent it is cast on
+  -- cooldown (3 min) and everything you heal or shield for its 15 s is 20% more.
+  if (t.powerInfusion or 0) > 0 then
+    local casts = max(1, ceil(fl / 180))
+    local uptime = min(fl, 15 * casts) / fl
+    local piEff = out.eff * t.powerInfusion * uptime
+    out.raw = out.raw * (1 + t.powerInfusion * uptime)
+    out.eff = out.eff + piEff
+    out.powerInfusion = { casts = casts, uptime = uptime, bonus = t.powerInfusion, eff = piEff }
   end
 
   -- Inspiration: crits on the tank raise its armor by 25%; the damage it no
@@ -1540,6 +1565,24 @@ function E.PlaystyleImport(text)
   local problem = E.PlaystyleProblem(def)
   if problem then return nil, problem end
   return def
+end
+
+-- 16 Dec 2026 (Penance's heal doubled, Soul Warding takes 60% off the shield): the two
+-- playstyles the talent search found best for a Penance build, in raids and in dungeons.
+-- Offered only with Penance. Written as export lines, so they are blocks like your own.
+for key, p in pairs({
+  penRaid = { "HM1:Penance + raid shields,rh;POM,b,cd,t;PENANCE,b,cd,t;PWS,h,cd,t;PWS,h,cd;GH,b,fill,t",
+    "For a Penance build in raids: Penance on the tank on cooldown, a shield on the tank whenever Weakened Soul " ..
+    "allows, then a shield on whoever takes damage next every free global cooldown while the mana lasts; " ..
+    "Greater Heal on the tank when no one is left to shield. Set your shield waste (Math tab) to what your shields " ..
+    "really absorb." },
+  penParty = { "HM1:Penance + party shields,rh;POM,b,cd,t;PENANCE,b,cd,t;PWS,h,cd,t;PWS,h,4;GH,b,fill,t",
+    "For a Penance build in dungeons: Penance and a shield on the tank on cooldown, a shield on a party member " ..
+    "every 4 s, Greater Heal on the tank as the filler." },
+}) do
+  local rot = E.RotationFromPlaystyle(assert(E.PlaystyleImport(p[1])))
+  rot.custom, rot.requires, rot.help = nil, "penanceTalent", p[2]
+  E.ROTATIONS[key], E.BUILTIN_ROTATIONS[key] = rot, rot
 end
 
 ---------------------------------------------------------------------------

@@ -92,7 +92,15 @@ class Spells:
     def regen(self):
         """Mana per second from spirit: base + spirit x per."""
         m = re.search(r"spiritRegenBase, character\.spiritRegenPerSpirit = ([\d.]+), ([\d.]+)/([\d.]+)", self.mana)
-        return float(m.group(1)), float(m.group(2)) / float(m.group(3))
+        if m:
+            return float(m.group(1)), float(m.group(2)) / float(m.group(3))
+        # Since Dec 2026: baseManaPerSpirit for each of the first 50 Spirit, bonusManaPerSpirit above.
+        # From 50 Spirit up (every level-60 priest) that is the same line: 50 x (base - bonus) + spirit x bonus.
+        def rate(name):
+            r = re.search(name + r"\s*=\s*([\d.]+)\s*/\s*([\d.]+)", self.mana)
+            return float(r.group(1)) / float(r.group(2))
+        base, bonus = rate("baseManaPerSpirit"), rate("bonusManaPerSpirit")
+        return 50 * (base - bonus), bonus
 
     def commit(self):
         try:

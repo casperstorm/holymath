@@ -365,7 +365,9 @@ local function spellSection(rows, S, key, rank, step, why)
     if (t[f] or 0) > 1e-9 then cut[#cut + 1] = pct(t[f], 1) .. " " .. TALENT_NAME[f] end
   end
   local mw = trim(p.rankCost, 1) .. (fromGame("costFrom") and " (the game's cost)" or " (game data)")
-  if #cut > 0 then mw = mw .. " x (1 - " .. table.concat(cut, " - ") .. ")" end
+  if #cut > 0 and key == "PWS" and t.costStack == "multiply" then
+    mw = mw .. " x (1 - " .. table.concat(cut, ") x (1 - ") .. ")"   -- the game multiplies the shield's two cuts
+  elseif #cut > 0 then mw = mw .. " x (1 - " .. table.concat(cut, " - ") .. ")" end
   if p.set4 > 0 then mw = mw .. " - " .. p.set4 .. " (dungeon set)" end
   local before = p.rankCost * p.costMult - p.set4
   add({ "Mana", mw, n1(before), fromGame("costFrom") and "game" or "data" })
@@ -398,7 +400,7 @@ local MANA_LABELS = {
   mp5 = { "MP5", "%s per 5 s x %s ticks", "game" },
   casting = { "Spirit regen while casting", "%s per 5 s x %s ticks", "game" },
   potions = { "Mana potions", "%s x %s (one every 2 minutes)", "assumption" },
-  manaTide = { "Mana Tide", "%s x %s (4 ticks of 290, one every 5 minutes)", "assumption" },
+  manaTide = { "Mana Tide", "%s x %s (4 ticks, one every 5 minutes)", "assumption" },
   innervate = { "Innervate", "%s x %s", "assumption" },
   powerInfusion = { "Power Infusion you cast", "%s x %s", "assumption" },
 }
@@ -515,6 +517,12 @@ local function fightSection(rows, S)
     worst = max(worst, abs(shown - f.eff))
     add({ "Inner Focus", string.format("free Prayers of Healing (one every 3 minutes), +25%% crit: %s", text),
           n0(f.eff), "assumption" })
+  end
+  if base.powerInfusion then
+    local f = base.powerInfusion
+    total = total + f.eff
+    add({ "Power Infusion", string.format("cast on cooldown (%s in the fight), it buffs you too: +%s healing for %s of the fight",
+          trim(f.casts, 0), pct(f.bonus, 0), pct(f.uptime, 0)), n0(f.eff), "game" })
   end
   if (base.inspiration or 0) > 0 then
     local ip = base.inspirationParts

@@ -1918,6 +1918,7 @@ function O.FillSplit(base, S)
   end
   for _, st in ipairs(base.steps or {}) do add(st.key, st.eff) end
   if base.innerFocus then add("POH", base.innerFocus.eff) end
+  if base.powerInfusion then add("POWERINFUSION", base.powerInfusion.eff) end
   if base.favor then add(base.favor.key, base.favor.eff) end
   local fl = S and S.input and S.input.settings.fightLength or 0
   add("INSPIRATION", (base.inspiration or 0) * fl)
@@ -1929,7 +1930,7 @@ function O.FillSplit(base, S)
   for i, k in ipairs(order) do
     local pct = 100 * by[k] / total
     if i < n or (i == n and #order == n) then
-      sp.rows[i].name:SetText(k == "INSPIRATION" and "Inspiration (tank armor)" or E.StepSpellName(k))
+      sp.rows[i].name:SetText(k == "INSPIRATION" and "Inspiration (tank armor)" or k == "POWERINFUSION" and "Power Infusion" or E.StepSpellName(k))
       sp.rows[i].value:SetText(string.format("%d%%", pct + 0.5))
     else
       rest = rest + pct

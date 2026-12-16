@@ -324,8 +324,8 @@ function WI.Label(E, c, ctx, S)
   return "?"
 end
 
-WI.ROW_NAMES = { flask = "Flask", elixirHeal = "Healing elixir", elixirMp5 = "Mana elixir", elixirCrit = "Crit elixir",
-                 food = "Food", rum = "Drink", zanza = "Zanza", oil = "Weapon oil" }
+WI.ROW_NAMES = { flask = "Flask", elixirHeal = "Healing elixir", elixirMp5 = "Mana elixir", elixirCrit = "Crit elixir", elixirHealth = "Health elixir",
+                 food = "Food", rum = "Beverage", zanza = "Zanza", oil = "Weapon oil" }
 
 -- What a consumable gives: "+20 MP5", "+2000 mana".
 local ITEM_STATS = { { "healing", " healing" }, { "int", " intellect" }, { "spirit", " spirit" }, { "mp5", " MP5" },

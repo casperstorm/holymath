@@ -75,6 +75,22 @@ function CR.StatsOf(it, counts)
   return st
 end
 
+-- a beats b: as much of every stat (its own stat, stamina, health and zone crit too), more of one
+local ALL = { "healing", "int", "spirit", "mp5", "crit", "mana", "stamina", "health", "zoneCrit" }
+local function statOf(it, k)
+  if k == "stamina" or k == "health" or k == "zoneCrit" then return it[k] or 0 end
+  return ((it.stats or {})[k] or 0) + ((it.own or {})[k] or 0)
+end
+function CR.Beats(a, b)
+  local more = false
+  for _, k in ipairs(ALL) do
+    local x, y = statOf(a, k), statOf(b, k)
+    if x < y then return false end
+    if x > y then more = true end
+  end
+  return more
+end
+
 -- The change in stats from putting it in place of the one of its row you have on. counts: which
 -- own stats of a crit elixir count (CR.OwnCounts; nil: none, as in a raid).
 function CR.Diff(it, active, counts)
@@ -125,6 +141,13 @@ function CR.Rank(a)
         end
         list[#list + 1] = e
         yield()
+        -- a Natural flask's crit, only in some zones: what it would be worth there
+        if it.zoneCrit then
+          local diff = e.worn and {} or CR.Diff(it, active, counts)
+          diff.crit = (diff.crit or 0) + it.zoneCrit
+          e.zoneD = (E.ConsumableCompare(S.rotation, S.st, S.input, diff, base) or 0) + (e.worn and e.d or 0)
+          yield()
+        end
         -- its own stat, overridden by a class buff on you: what it would add without that buff
         for k, v in pairs(it.own or {}) do
           if not counts[k] then
@@ -137,6 +160,18 @@ function CR.Rank(a)
         end
       end
     end
+    -- what another of the row you can use beats in every stat isn't listed (Runn Tum Tuber Surprise
+    -- under the 20-intellect foods at 60), unless you have it on; every crit elixir is listed (in a raid
+    -- they give the same 2% crit: the cheapest will do)
+    local kept = {}
+    for _, e in ipairs(list) do
+      local beaten = false
+      if not e.worn and row ~= "elixirCrit" then         -- the crit elixirs: their crit doesn't stack, all kept
+        for _, f in ipairs(list) do if f ~= e and CR.Beats(f.it, e.it) then beaten = true; break end end
+      end
+      if not beaten then kept[#kept + 1] = e end
+    end
+    list = kept
     -- the one you have on is shown too, even when you couldn't pick it now (a level-1 sweet)
     if cur and (cur.hidden or cur.lvl > level or cur.prof ~= 0) then
       list[#list + 1] = { it = cur, d = curD, pct = curPct, worn = true, over = curD }

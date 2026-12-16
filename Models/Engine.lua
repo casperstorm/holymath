@@ -172,6 +172,13 @@ function Engine.Install(E)
       if type(s.overheal) == "table" and s.overheal.PWS == 0.05 then s.overheal.PWS = 0; changed = true end
       s.shieldWasteV2 = true
     end
+    -- 16 Dec 2026: Prayer of Mending heals about 3 people a cast in logs (top raid priests 3.1),
+    -- not 4, and shields go unused about 11-15% of the time. Saved old defaults move to the new ones.
+    if not s.defaultsV3 then
+      if s.pomHits == 4 then s.pomHits = 3; changed = true end
+      if type(s.overheal) == "table" and s.overheal.PWS == 0 then s.overheal.PWS = 0.15; changed = true end
+      s.defaultsV3 = true
+    end
     return changed
   end
 

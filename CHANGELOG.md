@@ -1,5 +1,22 @@
 # Holy Math
 
+## 2.10.0
+
+- **The Consumables tab follows the raid consumables list.**
+  - **Flask:** Flask of Natural Aggression is listed. Its +2% crit only works in Mount Hyjal, Hyjal Summit and The Barrow Deeps, so it counts as 0 HPS; its tooltip says what the crit would add there.
+  - **Crit elixirs:** all five are listed, Grizzly too. Their crit doesn't stack, so in a raid any of them will do.
+  - **Health elixir:** a new row for Elixir of Greater Fortitude. It gives no healing, so it shows 0 HPS, with a tick when you have it on.
+  - **Food:** Bat Hachee and Prehistoric Pulled Raptor show beside Soaring Pamplona, and the crit foods (Grilled Squid, Hot Smoked Bass) are in.
+  - **Beverage:** the row is back, with Kreeg's Stout Beatdown and Rumsey Rum Black Label.
+  - **Zanza buff:** Lung Juice Cocktail joins Cerebral Cortex Compound and Gizzard Gum.
+- **The 16 December priest patch.** Penance heals twice as much, Soul Warding takes 60% off Power Word: Shield, the lower shield ranks absorb more (11 December), and Mana Tide gives 25% more. Holy Math's priest data is updated to the game's (wowsims, 16 Dec).
+  - **Soul Warding and Mental Agility multiply** on the shield's cost, as the game does with two cost cuts: rank 10 costs 500 x 0.4 x 0.9 = 180.
+  - **Power Infusion now buffs you too**, so with the talent it's cast on cooldown: your healing and shields are 20% more for its 15 seconds, and its mana is counted. The Math tab shows it on a line of its own.
+- **Two new playstyles for a Penance build:** *Penance + raid shields* (Penance and a shield on the tank on cooldown, then a shield on whoever takes damage next every free global cooldown, Greater Heal when no one is left to shield) and *Penance + party shields* (a shield on a party member every 4 seconds, Greater Heal on the tank). Only offered when you have Penance.
+- **New defaults from real logs:** Prayer of Mending heals 3 people a cast, not 4 (top raid priests on Forever average 3.1), and 15% of a shield goes unused (11% in an Onyxia log, more when you shield everyone). If you never changed them, your settings move to the new values.
+- **The 15 December raid item buff.** Item data updated to the game's latest (wowsims, 15 Dec): about 300 raid items from Hyjal Summit, The Barrow Deeps and Onyxia's Lair have a higher item level and new stats, so item tooltips, Try gear and set bonuses use the new numbers. The crafted Tailoring Conviction pieces are unchanged.
+- **Only what's worth having.** Anything another item in its row beats on every stat is no longer listed (the lesser healing elixirs at 60), unless you have it on. Rows show up to seven items.
+
 ## 2.9.0
 
 - **Enchants on item tooltips.** An enchanted item now shows three lines: the item, its enchant (for example "Enchant (+8 Int)"), and the total. Before, the enchant was left out of the number. The enchant's number is the one the Enchants tab gives, procs like Insight included. An item without an enchant keeps its one line.

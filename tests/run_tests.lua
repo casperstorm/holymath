@@ -10,11 +10,31 @@ local function near(label, got, want, tol)
   print(string.format("%s %-44s got %14.6f  sheet %14.6f", ok and "ok  " or "FAIL", label, got, want))
 end
 
+-- The client dumps (20-21 Nov 2026) predate two hotfixes: 11 Dec (the lower PW:Shield ranks absorb
+-- more) and 16 Dec (Penance's base heal doubled). Their checks run on the game data as it was then.
+local PRE_HOTFIX = { PWS = { { 44, 0.8 }, { 86, 1.2 }, { 154, 1.6 }, { 226, 2 }, { 291, 2.3 }, { 368, 2.6 },
+                             { 470, 3 }, { 591, 3.4 }, { 749, 3.9 } },
+                     PENANCE = { { 378 }, { 600 }, { 804 }, { 1275 } } }
+local function preHotfix(fn)
+  local game, spells = E.GAME_SPELLS, E.SPELLS
+  E.GAME_SPELLS = E.copy(game)
+  for key, ranks in pairs(PRE_HOTFIX) do
+    for i, v in ipairs(ranks) do
+      local rk = E.GAME_SPELLS[key].ranks[i]
+      rk.bp = v[1]; if v[2] then rk.ppl = v[2] end
+    end
+  end
+  E.SPELLS = E.copy(E.GAME_SPELLS)
+  fn()
+  E.GAME_SPELLS, E.SPELLS = game, spells
+end
+
 -- Part 1 reproduces the SHEET, so it runs with the sheet's rules (downranking
 -- from 16 levels, Twin Disciplines on PW:Shield). Part 2 checks the game client.
 local input = E.copy(E.DEFAULTS)
 input.settings.rules = E.SHEET_RULES
-input.settings.overheal.PWS = 0.05      -- the sheet's shield waste (the addon's default is 0)
+input.settings.overheal.PWS = 0.05      -- the sheet's shield waste (the addon's default is 15%)
+input.settings.pomHits = 4               -- the sheet's Prayer of Mending bounces (the addon's default is 3)
 local st = E.Derive(input)
 local t = E.Talents(input.talents, input.settings.rules)
 local set = input.settings
@@ -138,7 +158,7 @@ local CLIENT = {
 }
 -- Penance r1 and Prayer of Mending r1: from their talent tooltips (same dump).
 table.insert(CLIENT, { "PENANCE", 1, 173 * 3 })   -- "173 healing to an ally", per bolt, 3 bolts
-do
+preHotfix(function()
   local ranks = {}
   for k in pairs(E.DEFAULTS.talents) do ranks[k] = 0 end
   ranks.twinDisciplines = 4
@@ -195,7 +215,7 @@ do
   -- Prayer of Mending r1 talent tooltip says 259; the data gives (172 + 0.429 x 175) x 1.04 = 257.
   -- Not explained yet: shown, not checked.
   print(string.format("     open: Prayer of Mending r1 tooltip 259, model %.1f", E.ModelTooltipHeal("POM", 1, cst, ct, cset)))
-end
+end)
 
 print("-- Holy Binding: Flash Heal also heals you for 50% (Forever's 'Binding Heal')")
 do
@@ -333,7 +353,7 @@ do
 end
 
 print("-- Client tooltips, Holy priest (20 Nov 2026 dump, after a client patch)")
-do
+preHotfix(function()
   local F = dofile("tests/fixture_client_holy.lua")
   local t = E.Talents(F.talents)
   local st = { level = F.level, healing = F.healing, crit = F.crit, haste = 0, critMulti = 1.5,
@@ -391,7 +411,7 @@ do
   near("PoM 1.5 off: corrected, and then matches", (rep2[1].after and math.abs(rep2[1].after - rep2[1].client) <= 1) and 1 or 0, 1)
   near("PoM 1.5 off: still counted as off before correcting", math.abs(rep2[1].model - rep2[1].client) > 1 and 1 or 0, 1)
   E.SPELLS = E.copy(E.GAME_SPELLS)
-end
+end)
 
 print("-- Client tooltips, Holy priest at level 50 (20 Nov 2026, new gear, Warchief's Blessing)")
 do
@@ -536,7 +556,7 @@ do
 end
 
 print("-- Client tooltips, Shadow priest at level 50 (21 Nov 2026): low ranks shown WITH the penalty")
-do
+preHotfix(function()
   local F = dofile("tests/fixture_client_shadow50.lua")
   local t = E.Talents(F.talents)
   local st = { level = F.level, healing = F.healing, crit = F.crit, haste = F.haste, critMulti = 1.5,
@@ -562,7 +582,7 @@ do
   local rk = E.SpellRanks("RENEW", st, t, set)
   near("shadow 50: Renew 1 gets 10% of healing power", rk[#rk].power, 0.1, 1e-9)
   E.SPELLS = E.copy(E.GAME_SPELLS)
-end
+end)
 
 print("-- Game data vs the client: mana regen")
 do
@@ -641,8 +661,13 @@ do
       local want = s2.perCast * (1 - (s2.overheal or 0)) + s2.aegis * (1 - ohPWS)
       if math.abs(sc.cost - s2.cost) < 1e-9 and math.abs(sc.heal - want) < 1e-9 then good = good + 1 end
     end
-    local steps = 0
-    for _, s2 in ipairs(X.weights.base.steps) do if s2.enabled and s2.casts > 0.01 then steps = steps + 1 end end
+    -- one section per spell and rank: two blocks of one spell (a shield on the tank and one on
+    -- anyone) share it
+    local steps, seen = 0, {}
+    for _, s2 in ipairs(X.weights.base.steps) do
+      local id = tostring(s2.key) .. ":" .. tostring(s2.rank)
+      if s2.enabled and s2.casts > 0.01 and not seen[id] then seen[id] = true; steps = steps + 1 end
+    end
     return n == steps and good == n, n
   end
   local okSteps, nSteps = stepsMatch(S, check)
@@ -945,13 +970,22 @@ do
   near("a list already there is left alone", E.MigratePotions(m4) and 1 or 0, 0)
   local old = { potions = {}, overheal = { PWS = 0.05, RENEW = 0.3 } }
   E.MigrateSettings(old)
-  near("shield waste: the old 5% default becomes 0", old.overheal.PWS, 0)
+  near("shield waste: the old 5% default becomes 0, then 16 Dec's 15%", old.overheal.PWS, 0.15)
   near("... other overheal kept", old.overheal.RENEW, 0.3)
   old.overheal.PWS = 0.05; E.MigrateSettings(old)
   near("... once: a 5% you set again afterwards stays", old.overheal.PWS, 0.05)
+  old.overheal.PWS = 0; E.MigrateSettings(old)
+  near("... and a 0 you set after 16 Dec stays", old.overheal.PWS, 0)
+  local d3 = { potions = {}, shieldWasteV2 = true, pomHits = 4, overheal = { PWS = 0 } }; E.MigrateSettings(d3)
+  near("16 Dec: the old default 4 PoM bounces becomes 3", d3.pomHits, 3)
+  near("16 Dec: the old default 0 shield waste becomes 15%", d3.overheal.PWS, 0.15)
+  local d4 = { potions = {}, shieldWasteV2 = true, pomHits = 5, overheal = { PWS = 0.3 } }; E.MigrateSettings(d4)
+  near("... bounces you set yourself stay", d4.pomHits, 5)
+  near("... and so does your own shield waste", d4.overheal.PWS, 0.3)
   local mine = { potions = {}, overheal = { PWS = 0.2 } }; E.MigrateSettings(mine)
   near("... a waste you set yourself stays", mine.overheal.PWS, 0.2)
-  near("... and new settings start at 0", E.DEFAULTS.settings.overheal.PWS, 0)
+  near("... and new settings start at 15% (16 Dec 2026)", E.DEFAULTS.settings.overheal.PWS, 0.15)
+  near("new settings start at 3 PoM bounces (16 Dec 2026)", E.DEFAULTS.settings.pomHits, 3)
 
   -- the Math tab with potions: each spell's section = its fight line (healing power included)
   assert(loadfile("Models/PriestMath.lua"))(nil, { Models = { PRIEST = E } })
@@ -1232,11 +1266,40 @@ do
 
   -- the game data
   local sw = tal({ soulWarding = 1 })
-  near("Soul Warding: PW:Shield costs 15% less (game data)", sw.soulWarding, 0.15)
+  near("Soul Warding: PW:Shield costs 60% less (game data, 16 Dec 2026)", sw.soulWarding, 0.6)
   near("... and has no cooldown left (4 s off its 4 s)", sw.soulWardingCd, 4)
   near("Renewed Hope 5/5: each heal takes 5 s off Weakened Soul", tal({ renewedHope = 5 }).renewedHopeCut, 5)
   near("Renewed Hope 2/5: 2 s", tal({ renewedHope = 2 }).renewedHopeCut, 2)
   near("Divine Aegis: at most 20 x your level, at every rank", tal({ divineAegis = 1 }).daCapPerLevel, 20)
+
+  -- 16 Dec 2026: the live patch
+  near("Penance rank 4: 850 a bolt, doubled (game data)", E.GAME_SPELLS.PENANCE.ranks[4].bp, 3 * 850)
+  local swma = tal({ soulWarding = 1, mentalAgility = 3 })
+  near("Soul Warding + Mental Agility 3 multiply on PW:Shield r10: 500 x 0.4 x 0.9 = 180",
+       E.Spell("PWS", 10, dst, swma, set).cost, 180, 1e-9)
+  ok("... the sheet's rules still add them", E.Talents({ soulWarding = 1, mentalAgility = 3, twinDisciplines = 0, improvedPWS = 0,
+       innerFocus = 0, meditation = 0, mentalStrength = 0, penance = 0, divineAegis = 0, improvedRenew = 0,
+       holySpecialization = 0, divineFury = 0, inspiration = 0, improvedHealing = 0, litanyOfLight = 0,
+       spiritualGuidance = 0, spiritualHealing = 0, prayerOfMending = 0, bindingHeal = 0, renewedHope = 0 },
+       E.SHEET_RULES).costStack == nil)
+  local fl = set.fightLength
+  local noPI, withPI = E.Rotation("renew", dst, tal({}), set), E.Rotation("renew", dst, tal({ powerInfusion = 1 }), set)
+  local up = math.min(fl, 15 * math.ceil(fl / 180)) / fl
+  ok("Power Infusion: cast on cooldown, it buffs you too: +20% for its share of the fight",
+     withPI.powerInfusion and math.abs(withPI.powerInfusion.uptime - up) < 1e-9 and withPI.ehps > noPI.ehps)
+  local partsOf = function(t) for _, p in ipairs(E.ManaParts(dst, t, set)) do if p.key == "powerInfusion" then return p end end end
+  ok("... and its mana is counted (20% of base mana a cast)", partsOf(tal({ powerInfusion = 1 })).mana < 0 and partsOf(tal({})).mana == 0)
+  local tide; for _, p in ipairs(E.ManaParts(dst, tal({}), set)) do if p.key == "manaTide" then tide = p end end
+  near("Mana Tide: 4 ticks of 363 (25% more, 16 Dec 2026)", tide.per, 4 * 363)
+  local plansFor = function(over)
+    local i2 = E.copy(inp); for k, v in pairs(over) do i2.talents[k] = v end
+    local names = {}
+    for _, p in ipairs(E.ComparePlans(E.Derive(i2), i2)) do names[p.key] = true end
+    return names
+  end
+  local withPen, without = plansFor({ penance = 1, soulWarding = 1 }), plansFor({ penance = 0 })
+  ok("Penance + raid / party shields: offered with Penance", withPen.penRaid and withPen.penParty)
+  ok("... and not without it", not without.penRaid and not without.penParty)
 
   -- Soul Warding: a shield on anyone "on cooldown" goes every global cooldown
   local spread = "HM1:Spread;PWS,1,cd;RENEW,b,fill"
@@ -1745,9 +1808,9 @@ do
     and not whale.stats.spirit and not sages.stats.spirit and sages.stats.crit == 2)
   ok("... and their own stat apart (wowsims' spell rows): Owl +25 intellect, Sages and Whale +25 spirit",
     owl.own and owl.own.int == 25 and sages.own and sages.own.spirit == 25 and whale.own and whale.own.spirit == 25)
-  ok("... Owl, Sages, Whale and Mongoose listed; Grizzly (strength) hidden: the Owl beats it",
+  ok("... Owl, Sages, Whale, Grizzly and Mongoose all listed (their crit doesn't stack: the cheapest will do)",
     not owl.hidden and not whale.hidden and not sages.hidden and not named("Elixir of the Mongoose").hidden
-    and named("Elixir of the Grizzly").hidden and not named("Elixir of the Grizzly").own)
+    and not named("Elixir of the Grizzly").hidden and not named("Elixir of the Grizzly").own)
   ok("the class buffs that override the own stat: every rank of Arcane Intellect and Divine Spirit, Brilliance, Prayer of Spirit",
     (function()
       local has = {}
@@ -1755,12 +1818,38 @@ do
       return has.int10157 and has.int23028 and has.int1459 and has.spirit27841 and has.spirit27681 and has.spirit14752
         and not has.int27841
     end)())
-  ok("an intellect or spirit elixir alone gives nothing over the class buffs: not listed",
+  ok("an intellect or spirit elixir alone gives nothing over the class buffs (a priest always has Divine Spirit): not listed",
     named("Elixir of Greater Intellect") == nil and named("Elixir of Greater Spirit") == nil)
   ok("healing and MP5 elixirs: their own rows (they stack)",
     named("Greater Cleric's Elixir").row == "elixirHeal" and named("Greater Mageblood Elixir").row == "elixirMp5")
-  ok("holiday food (Toasted Smorc) and the Hyjal-only flasks aren't counted",
-    named("Toasted Smorc") == nil and named("Flask of Natural Aggression") == nil)
+  ok("holiday food (Toasted Smorc) isn't counted", named("Toasted Smorc") == nil)
+  -- Casper's raid list (Dec 2026): every item on it is here, in the row of what it doesn't stack with
+  local listed = { flask = { "Flask of Distilled Wisdom", "Flask of Natural Aggression" },
+    elixirHeal = { "Greater Cleric's Elixir" }, elixirMp5 = { "Greater Mageblood Elixir" },
+    elixirCrit = { "Elixir of the Owl", "Elixir of Sages", "Elixir of the Whale", "Elixir of the Grizzly", "Elixir of the Mongoose" },
+    elixirHealth = { "Elixir of Greater Fortitude" },
+    food = { "Sage's Tea", "Bat Hachee", "Prehistoric Pulled Raptor", "Soaring Pamplona", "Wicked Smoothie", "Grilled Squid",
+      "Hot Smoked Bass" },
+    oil = { "Lesser Mana Oil", "Wizard Oil" }, rum = { "Kreeg's Stout Beatdown", "Rumsey Rum Black Label" },
+    zanza = { "Cerebral Cortex Compound", "Gizzard Gum", "Lung Juice Cocktail" } }
+  local miss = {}
+  for row, list in pairs(listed) do
+    for _, n in ipairs(list) do
+      local it = named(n)
+      if not it or it.row ~= row or it.hidden then miss[#miss + 1] = n .. " (" .. tostring(it and it.row) .. ")" end
+    end
+  end
+  ok("Casper's raid list: all in their rows, none hidden (" .. table.concat(miss, ", ") .. ")", #miss == 0)
+  local agg, fort, squid = named("Flask of Natural Aggression"), named("Elixir of Greater Fortitude"), named("Grilled Squid")
+  ok("Flask of Natural Aggression: +30 stamina, +2% crit only in its zones (not counted); Greater Fortitude +400 health; " ..
+    "Grilled Squid +1% crit; Kreeg's +25 spirit, -5 intellect; Rumsey Black Label +15 stamina; Lung Juice +25 stamina",
+    agg.stamina == 30 and agg.zoneCrit == 2 and not agg.stats.crit and fort.health == 400 and next(fort.stats) == nil
+    and squid.stats.crit == 1 and named("Hot Smoked Bass").stats.crit == 1
+    and named("Kreeg's Stout Beatdown").stats.spirit == 25 and named("Kreeg's Stout Beatdown").stats.int == -5
+    and named("Rumsey Rum Black Label").stamina == 15 and named("Lung Juice Cocktail").stamina == 25)
+  ok("the other Natural flasks (no crit), Flask of the Titans and the old intellect and spirit elixirs aren't listed",
+    named("Flask of Natural Accuracy") == nil and named("Flask of the Titans") == nil
+    and named("Elixir of the Sages") == nil and named("Elixir of Greater Spirit") == nil)
   local juice = named("Blessed Sunfruit Juice")
   ok("a drink's mana while you sit isn't counted", juice == nil or not juice.stats.mp5)
   ok("Flask of Distilled Wisdom: 2000 maximum mana", named("Flask of Distilled Wisdom").stats.mana == 2000)
@@ -1788,10 +1877,9 @@ do
   ok("Arcane Intellect on you: an elixir's intellect doesn't count, its spirit does", not cnt.int and cnt.spirit)
   local cd = CR.Diff(named("Greater Cleric's Elixir"), act)
   ok("Greater Cleric's Elixir with the Mageblood on: +40 healing, the MP5 kept", cd.healing == 40 and cd.mp5 == 0)
-  ok("rows: flask, three elixirs, food or drink, Zanza, weapon oil (no scrolls, no rum or stout)",
-    table.concat(C.rows, ",") == "flask,elixirHeal,elixirMp5,elixirCrit,food,zanza,oil"
+  ok("rows: flask, four elixirs, food or drink, beverage, Zanza, weapon oil (no scrolls)",
+    table.concat(C.rows, ",") == "flask,elixirHeal,elixirMp5,elixirCrit,elixirHealth,food,rum,zanza,oil"
     and named("Gizzard Gum").row == "zanza" and named("Gizzard Gum").stats.spirit == 25
-    and named("Kreeg's Stout Beatdown") == nil and named("Rumsey Rum Black Label") == nil
     and named("Scroll of Spirit IV") == nil)
   -- the ranking on a level-60 Holy priest
   local inp = E.copy(E.DEFAULTS)
@@ -1811,7 +1899,22 @@ do
     rows[row.row] = row.items
     for i = 2, #row.items do if (row.items[i].over or row.items[i].d) > (row.items[i - 1].over or row.items[i - 1].d) + 1e-9 then bad[#bad + 1] = row.row end end
   end
-  ok("level 60: nine rows, each best first (" .. table.concat(bad, ", ") .. ")", #r.rows == 9 and #bad == 0)
+  ok("level 60: eleven rows, each best first (" .. table.concat(bad, ", ") .. ")", #r.rows == 11 and #bad == 0)
+  -- at 60, what another you can use beats in every stat isn't listed: the food row is the raid list's seven
+  local function names(list) local t = {} for i, e in ipairs(list) do t[i] = e.it.name end return table.concat(t, ", ") end
+  local foods = {}
+  for _, e in ipairs(rows.food) do foods[e.it.name] = true end
+  ok("food at 60: Sage's Tea, Wicked Smoothie, the three 20-intellect foods, Grilled Squid, Hot Smoked Bass (" .. names(rows.food) .. ")",
+    #rows.food == 7 and foods["Sage's Tea"] and foods["Wicked Smoothie"] and foods["Bat Hachee"] and foods["Soaring Pamplona"]
+    and foods["Prehistoric Pulled Raptor"] and foods["Grilled Squid"] and foods["Hot Smoked Bass"])
+  ok("crit elixirs at 60: all five (" .. names(rows.elixirCrit) .. ")", #rows.elixirCrit == 5)
+  local aggE
+  for _, e in ipairs(rows.flask) do if e.it.name == "Flask of Natural Aggression" then aggE = e end end
+  ok(string.format("Flask of Natural Aggression: %.1f HPS here, %.1f in Hyjal and The Barrow Deeps (its 2%% crit)", aggE.d, aggE.zoneD),
+    math.abs(aggE.d) < 1e-9 and aggE.zoneD > 1 and rows.flask[1].it.name == "Flask of Distilled Wisdom")
+  ok("health elixir and beverage rows: Greater Fortitude 0 HPS; Kreeg's first (" .. names(rows.rum) .. ")",
+    rows.elixirHealth[1] and math.abs(rows.elixirHealth[1].d) < 1e-9 and rows.rum[1].it.name == "Kreeg's Stout Beatdown"
+    and #rows.rum == 2)
   ok(string.format("flask: Distilled Wisdom first, worth %.1f HPS", rows.flask[1].d),
     rows.flask[1].it.name == "Flask of Distilled Wisdom" and rows.flask[1].d > 5)
   ok("Greater Cleric's, Greater Mageblood, Sage's Tea, Cerebral Cortex Compound and Lesser Mana Oil lead their rows",
@@ -1820,17 +1923,16 @@ do
     and rows.oil[1].it.name == "Lesser Mana Oil")
   -- the crit elixirs: no class buff on you, their own stat counts; with Arcane Intellect and Divine
   -- Spirit on, the same 2% crit, ordered by what their own stat would add (Owl, Sages and Whale, Mongoose)
-  local function names(list) local t = {} for i, e in ipairs(list) do t[i] = e.it.name end return table.concat(t, ", ") end
   local crit = rows.elixirCrit
   ok(string.format("crit elixirs, no class buffs: Owl %.1f > Sages %.1f = Whale > Mongoose %.1f (%s)", crit[1].d, crit[2].d, crit[4].d, names(crit)),
     crit[1].it.name == "Elixir of the Owl" and crit[2].d > crit[4].d + 1 and crit[1].d > crit[2].d + 1
-    and math.abs(crit[2].d - crit[3].d) < 1e-9 and crit[4].it.name == "Elixir of the Mongoose" and not crit[1].ownBy)
+    and math.abs(crit[2].d - crit[3].d) < 1e-9 and (crit[4].it.name == "Elixir of the Mongoose" or crit[4].it.name == "Elixir of the Grizzly") and not crit[1].ownBy)
   local rb = CR.Rank({ E = E, D = C, S = S, auras = { { id = 10157 }, { id = 27841 } } })
   for _, row in ipairs(rb.rows) do if row.row == "elixirCrit" then crit = row.items end end
   ok(string.format("... with Arcane Intellect and Divine Spirit: all %.1f HPS, Owl (+%.1f without the buff) first (%s)",
       crit[1].d, crit[1].ownD or 0, names(crit)),
     math.abs(crit[1].d - crit[4].d) < 1e-9 and crit[1].it.name == "Elixir of the Owl" and crit[1].ownBy == "int"
-    and crit[2].ownBy == "spirit" and crit[3].ownBy == "spirit" and crit[4].it.name == "Elixir of the Mongoose"
+    and crit[2].ownBy == "spirit" and crit[3].ownBy == "spirit" and math.abs(crit[4].d - crit[5].d) < 1e-9
     and crit[1].ownD > crit[2].ownD and crit[2].ownD > 0)
   ok(string.format("potions: Major Mana Potion worth %.1f HPS, and in your list", (function()
       for _, e in ipairs(rows.potion) do if e.it.name == "Major Mana Potion" then return e.d end end return 0 end)()),
@@ -1847,7 +1949,8 @@ do
   ok(string.format("with Greater Cleric's Elixir on: ticked, worth %.1f HPS (as without it on: %.1f)", cleric.d, cleric0.d),
     cleric.worn and math.abs(cleric.d - cleric0.d) < 0.5)
   -- a lesser one on: the better comes first all the same (rows go by what each gives over none)
-  local lesser = rows.elixirHeal[2].it
+  ok("at 60, the lesser healing elixirs aren't listed: Greater Cleric's beats them", #rows.elixirHeal == 1)
+  local lesser = named("Cleric's Elixir")
   local st3 = E.Derive((function() local i3 = E.copy(inp); i3.gear = E.copy(inp.gear)
     i3.gear.healing = i3.gear.healing + (lesser.stats.healing or 0); return i3 end)())
   local r3 = CR.Rank({ E = E, D = C, S = { st = st3, input = inp, rotation = "renew" }, auras = { { id = lesser.aura } } })
@@ -1894,6 +1997,7 @@ do
   local sin = E.copy(E.DEFAULTS)
   sin.settings.rules = E.SHEET_RULES
   sin.settings.overheal.PWS = 0.05
+  sin.settings.pomHits = 4
   sin.gear = { healing = 663, int = 270, crit = 1, haste = 0, mp5 = 12, spirit = 352, spelldamage = 340.23495 }
   local er = CR.RankEnchants({ E = E, D = C, S = { st = E.Derive(sin), input = sin, rotation = "renew" } })
   local erows = {}

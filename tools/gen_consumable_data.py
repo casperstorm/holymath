@@ -8,17 +8,24 @@ casts and the group of consumables it can't be used together with. This script r
 
 It keeps every flask, elixir, food, drink and weapon oil a healing priest gets something from
 (healing, intellect, spirit, MP5, spell crit, maximum mana), each in the row of the things that
-don't stack with it (one flask; one healing, one MP5 and one crit elixir; one food or drink; one
-Zanza buff; one weapon oil). Rums and stouts (wowsims' "Rum" group) aren't listed: Casper took the
-row out (Dec 2026). What another item of its row beats in every stat at the same or a lower level is
-kept only to see that you have it (hidden): the tab doesn't list it. Potions and runes aren't here: the model has them (E.POTIONS in Models/Priest.lua).
+don't stack with it, as Casper's raid list has them (Dec 2026): one flask; one healing, one MP5, one
+crit and one health elixir; one food or drink; one beverage (wowsims' "Rum" group: Kreeg's Stout
+Beatdown, Rumsey Rum); one Zanza buff; one weapon oil. In the health elixir, beverage and Zanza rows
+a stamina or health one is kept too, and a flask with crit in some zones (Flask of Natural Aggression, Elixir of Greater Fortitude,
+Rumsey Rum Black Label, Lung Juice Cocktail): it gives no healing (0 HPS) but the tab shows whether
+you have it. Flask of Natural Aggression's +2% crit, only in Mount Hyjal, Hyjal Summit and The Barrow
+Deeps (wowsims' NaturalFlaskZones), is kept apart (zone crit): the tab says what it would add there.
+What another item of its row beats in every stat at a lower level, or at the same level with a lower
+id where its stats aren't all the same, is kept only to see that you have it (hidden): the tab
+doesn't list it. Potions and runes aren't here: the model has them (E.POTIONS in Models/Engine.lua).
 
-Left out: holiday items, stats only in some zones (the Hyjal flasks), what a drink gives while you
-sit (you can't heal then), and the intellect and spirit of scrolls and the old stat elixirs: they
-are in the stat buffs that Arcane Intellect and Divine Spirit override in a raid. A crit elixir's
-own stat (Owl's intellect, Sages' and Whale's spirit) is kept apart: it counts only while the class
-buff that overrides it isn't on you (D.raidBuffs), and it orders the row's equal 2% crits (Owl,
-Sages and Whale before Mongoose; Grizzly's strength gives a healer nothing, so Owl hides it).
+Left out: holiday items, what a drink gives while you sit (you can't heal then), and the intellect and
+spirit of scrolls and the old stat elixirs (Greater Intellect, the old Elixir of the Sages, Greater
+Spirit): Arcane Intellect and Divine Spirit override them, and a priest always has Divine Spirit (Casper,
+Dec 2026). A crit elixir's own stat (Owl's intellect, Sages' and Whale's spirit) is kept apart: it
+counts only while the class buff that overrides it isn't on you (D.raidBuffs), and it orders the row's
+equal 2% crits (Owl, Sages and Whale before Mongoose and Grizzly). None of the crit elixirs is hidden:
+their crit doesn't stack, so in a raid any of them will do (the cheapest).
 
 Usage (run from the HolyMath folder):
     python3 -I tools/gen_consumable_data.py /some/where/forever > Models/ConsumableData.lua
@@ -54,11 +61,14 @@ SPELL_CRIT_PSEUDO = 15
 # a flask; elixirs of different kinds stack (healing, MP5), but the crit of Owl, Sages, Whale, Grizzly
 # and Mongoose doesn't stack between them (one crit elixir) and their stat is overridden by the class
 # buffs while they're on you; one Well Fed buff, from a food or a drink (a tea or smoothie); one Zanza
-# buff (the Blasted Lands' gum and compound); a weapon oil. A rum or stout (wowsims' "Rum" group) would
-# be a row of its own: left out.
-ROW_ORDER = ["flask", "elixirHeal", "elixirMp5", "elixirCrit", "food", "zanza", "oil"]
+# buff (the Blasted Lands' gum, compound and cocktail); a weapon oil; a rum or stout (wowsims' "Rum"
+# group, a beverage); a health elixir (Fortitude).
+ROW_ORDER = ["flask", "elixirHeal", "elixirMp5", "elixirCrit", "elixirHealth", "food", "rum", "zanza", "oil"]
 # an elixir's row by its wowsims buff group
-ELIXIR_ROW = {"135/126": "elixirHeal", "85/0": "elixirMp5"}
+ELIXIR_ROW = {"135/126": "elixirHeal", "85/0": "elixirMp5", "34/0": "elixirHealth"}
+# the rows that keep a stamina or health one (no healing: shown to see you have it)
+TRACK_ROWS = ("elixirHealth", "rum", "zanza")      # a flask: only with crit in some zones (Natural Aggression)
+TRACK = {2: "stamina", 29: "health"}
 # a crit elixir's own stat that heals (Owl's intellect, Sages' and Whale's spirit; not Grizzly's
 # strength or Mongoose's agility), and the class buffs that override it (all their ranks, by name)
 OWN_STATS = ("int", "spirit")
@@ -107,6 +117,17 @@ def well_fed(buff):
     return buff, 0
 
 
+def zone_crit(buff):
+    """A Natural flask's crit in its zones: its spell's A_DUMMY (the bonus in Mount Hyjal, Hyjal Summit and
+    The Barrow Deeps) when a crit aura that states 0 itself names what the bonus is (wowsims'
+    consumables_natural_flasks.go)."""
+    effs = spells.get(buff, {}).get("effects", [])
+    dummy = next((e["bp"] for e in effs if e["aura"] == "A_DUMMY"), 0)
+    if dummy and any(e["aura"] in CRIT_AURAS and not e["bp"] for e in effs):
+        return dummy
+    return 0
+
+
 def stats_of(arr):
     return {STAT[i]: v for i, v in enumerate(arr or []) if i in STAT and v}
 
@@ -151,22 +172,29 @@ for c in d["consumables"]:
                 row = "elixirCrit"
             else:
                 row = ELIXIR_ROW.get(g)
+        elif c.get("groupKey") == "Rum":
+            row = "rum"
         elif t == 7 and c.get("groupKey") == "Zanza":
             row = c["groupKey"].lower()
         elif t == 3:
+            ps = c.get("pseudoStats") or []             # a food's crit (Grilled Squid, Hot Smoked Bass)
+            if len(ps) > SPELL_CRIT_PSEUDO and ps[SPELL_CRIT_PSEUDO]:
+                st["crit"] = ps[SPELL_CRIT_PSEUDO]
             st.pop("mp5", None)                        # a drink's mana comes while you sit
             st.pop("mana", None)
             row = "food"
         else:
             row = None
     st.pop("mana", None) if row != "flask" else None
-    if not row or not any(st.get(k, 0) > 0 for k in ("healing", "int", "spirit", "mp5", "crit", "mana")):
+    zone = zone_crit(buff) if row == "flask" else 0
+    track = {TRACK[i]: v for i, v in enumerate(c.get("stats") or []) if i in TRACK and v} if row in TRACK_ROWS or zone else {}
+    if not row or not (any(st.get(k, 0) > 0 for k in ("healing", "int", "spirit", "mp5", "crit", "mana")) or track or zone):
         continue
     aura, amount = (well_fed(buff) if row in ("food", "drink") else (buff, 0))
     if row == "oil":                                  # an oil shows as its enchant on the weapon
         aura = (c.get("temporaryEnchant") or {}).get("effectId") or 0
     items.append(dict(id=c["id"], name=c["name"], lvl=c.get("lvl") or 1, row=row, stats=st, aura=aura or 0,
-                      amount=amount, prof=c.get("requiredProfession") or 0, cls=cls, own=own))
+                      amount=amount, prof=c.get("requiredProfession") or 0, cls=cls, own=own, track=track, zone=zone))
 
 # --- drop what something in its row beats in every stat at the same or a lower level ---
 KEYS = ("healing", "int", "spirit", "mp5", "crit", "mana")
@@ -179,10 +207,15 @@ def beats(a, b):
     sa, sb = dict(a["stats"], **a["own"]), dict(b["stats"], **b["own"])   # with a crit elixir's own stat
     if any(sa.get(k, 0) < sb.get(k, 0) for k in KEYS):
         return False
-    same = all(sa.get(k, 0) == sb.get(k, 0) for k in KEYS)
-    if same and a["row"] == "elixirCrit":
-        return False                                  # the same crit and stat (Sages, Whale): both shown
-    return not same or (a["lvl"], a["id"]) < (b["lvl"], b["id"])
+    if a["row"] == "elixirCrit":
+        return False                                  # the same crit that doesn't stack: all shown
+    ta, tb = a.get("track") or {}, b.get("track") or {}
+    if any(ta.get(k, 0) < tb.get(k, 0) for k in ("stamina", "health")) or a["zone"] < b["zone"]:
+        return False
+    same = all(sa.get(k, 0) == sb.get(k, 0) for k in KEYS) and ta == tb and a["zone"] == b["zone"]
+    if same and a["lvl"] == b["lvl"]:
+        return False                                  # the same at the same level (Bat Hachee, Soaring Pamplona): both
+    return not same or a["lvl"] < b["lvl"]
 
 
 for b in items:
@@ -296,15 +329,18 @@ w("  -- buff's spell id (an oil: its weapon enchant's id) for seeing which one y
 w("  -- drink the buff's amount (many")
 w("  -- share one Well Fed buff), the profession it needs (wowsims' number, 0 for none), 1 when hidden, and")
 w("  -- who can use it (1 priests, 2 paladins, 3 both), then a crit elixir's own stat and its amount")
-w("  -- (\"\" and 0: none): it counts only while no class buff of that stat (raidBuffs) is on you")
+w("  -- (\"\" and 0: none): it counts only while no class buff of that stat (raidBuffs) is on you; then the")
+w("  -- stamina and health it gives (no healing: shown to see you have it), and a Natural flask's crit % in")
+w("  -- Mount Hyjal, Hyjal Summit and The Barrow Deeps (not counted elsewhere)")
 w("  items = {")
 for it in keep:
     s = it["stats"]
     ok, ov = next(iter(it["own"].items()), ("", 0))
-    w("    {%d,%s,%d,%s,%g,%g,%g,%g,%g,%g,%d,%d,%d,%d,%d,%s,%g}," % (
+    w("    {%d,%s,%d,%s,%g,%g,%g,%g,%g,%g,%d,%d,%d,%d,%d,%s,%g,%g,%g,%g}," % (
         it["id"], lua(it["name"]), it["lvl"], lua(it["row"]), s.get("healing", 0), s.get("int", 0),
         s.get("spirit", 0), s.get("mp5", 0), s.get("crit", 0), s.get("mana", 0), it["aura"], it["amount"], it["prof"],
-        1 if it["hidden"] else 0, it["cls"], lua(ok), ov))
+        1 if it["hidden"] else 0, it["cls"], lua(ok), ov, it["track"].get("stamina", 0), it["track"].get("health", 0),
+        it["zone"]))
 w("  },")
 w("  -- the class buffs that override a crit elixir's own stat (a raid's: in it, only the crit counts),")
 w("  -- by the stat, every rank's spell id")
@@ -338,7 +374,8 @@ w("  for j, k in ipairs({ \"healing\", \"int\", \"spirit\", \"mp5\", \"crit\", \
 w("    if r[4 + j] ~= 0 then st[k] = r[4 + j] end")
 w("  end")
 w("  D.items[i] = { id = r[1], name = r[2], lvl = r[3], row = r[4], stats = st, aura = r[11], amount = r[12], prof = r[13],")
-w("    hidden = r[14] == 1, cls = r[15], own = r[16] ~= \"\" and { [r[16]] = r[17] } or nil }")
+w("    hidden = r[14] == 1, cls = r[15], own = r[16] ~= \"\" and { [r[16]] = r[17] } or nil,")
+w("    stamina = r[18] ~= 0 and r[18] or nil, health = r[19] ~= 0 and r[19] or nil, zoneCrit = r[20] ~= 0 and r[20] or nil }")
 w("end")
 w("D.byRow = {}")
 w("for _, it in ipairs(D.items) do")

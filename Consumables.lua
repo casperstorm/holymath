@@ -2,7 +2,7 @@
      The Consumables tab: what to eat, drink and use for the most healing, worked out for your
      character as it is (level, talents, stats, the playstyle Holy Math counts you as, the fight
      on the Stats tab) by Models/ConsumableRank.lua. A row per thing you can have at once
-     (one flask; a healing, an MP5 and a crit elixir; one weapon oil; one food or drink; a Zanza
+     (one flask; a healing, an MP5, a crit and a health elixir; one weapon oil; one food or drink; a beverage; a Zanza
      buff; a potion; a rune), laid out as KeystoneLoot's
      loot window:
 
@@ -36,9 +36,9 @@ local W = 836                         -- the tab's width inside the margins
 local GAP = 12
 local COL_W = math.floor((W - GAP) / 2)
 local ROW_H, ICON, ROW_ICON = 44, 34, 28
-local LABEL_W = 104
+local LABEL_W = 98
 local ROWS_TOP = -90
-local ICONS = 6                       -- per row: the best, then the next best
+local ICONS = 7                       -- per row: the best, then the next best
 local ICON_STEP = ICON + 5
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
 local EMPTY = "Interface\\PaperDoll\\UI-Backpack-EmptySlot"
@@ -50,8 +50,10 @@ local ROWS = {
   { key = "elixirHeal", name = "Healing elixir" },
   { key = "elixirMp5", name = "MP5 elixir" },
   { key = "elixirCrit", name = "Crit elixir" },
+  { key = "elixirHealth", name = "Health elixir" },
   { key = "oil", name = "Weapon oil" },
   { key = "food", name = "Food and drink" },
+  { key = "rum", name = "Beverage" },
   { key = "zanza", name = "Zanza buff" },
   { key = "potion", name = "Potion" },
   { key = "rune", name = "Rune" },
@@ -241,6 +243,19 @@ function O.TabTipLines(tt)
       tt:AddLine(string.format("Its +%g %s is counted: no %s on you (in a raid, that buff overrides it).", v, word, buff),
         0.6, 0.6, 0.6, true)
     end
+  end
+  -- a Natural flask's crit, only in some zones
+  if it.zoneCrit then
+    tt:AddLine(string.format("In Mount Hyjal, Hyjal Summit and The Barrow Deeps it also gives +%g%% crit: %s there. " ..
+      "Not counted above (Onyxia's Lair and elsewhere: none).", it.zoneCrit, valueText(e.zoneD or 0, (e.zoneD or 0) / math.max(1, r and r.now or 1))),
+      0.6, 0.6, 0.6, true)
+  end
+  -- stamina or health: no healing, listed to see you have it
+  if it.stamina or it.health then
+    local parts = {}
+    if it.stamina then parts[#parts + 1] = string.format("+%g stamina", it.stamina) end
+    if it.health then parts[#parts + 1] = string.format("+%g health", it.health) end
+    tt:AddLine("Its " .. table.concat(parts, " and ") .. " gives no healing (0 HPS here).", 0.6, 0.6, 0.6, true)
   end
   if extra and extra.note then tt:AddLine(extra.note, 0.6, 0.6, 0.6, true) end
   tt:AddLine("Right-click: a Wowhead link (where to get it).", 0.6, 0.6, 0.6)
@@ -740,9 +755,9 @@ function O.GraphTipAt(x)
 end
 
 local FOOT = {
-  consumables = "Each row is one thing you can have at once: one flask; one healing, one MP5 and one crit elixir " ..
+  consumables = "Each row is one thing you can have at once: one flask; one healing, one MP5, one crit and one health elixir " ..
     "(the crit ones' intellect or spirit counts only without Arcane Intellect or Divine Spirit on you); one weapon oil; " ..
-    "one food or drink; one Zanza buff; and a potion and a rune on their cooldowns; the best for you first. What each adds to your healing per second, worked out for your stats, " ..
+    "one food or drink; one beverage; one Zanza buff; and a potion and a rune on their cooldowns; the best for you first. What each adds to your healing per second, worked out for your stats, " ..
     "the playstyle Holy Math counts you as and your fight (Stats tab); in place of the one you have on. A gold tick: " ..
     "you have it on (a potion or rune: it's in your potion list); a white one: it's in your bags. Right-click an item " ..
     "for its Wowhead page.",
