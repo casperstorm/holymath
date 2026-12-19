@@ -225,12 +225,78 @@ local function castsOf(r, fl)
   return total / math.max(1, fl), total > 0 and (1 - renew / total) or 1
 end
 
+-- Revelation on a priest, per cast of each block (wowsims' evidence EV-0149 and a raid log of
+-- Mercy's, 17 Dec 2026: 60 procs). The chance rolls on each heal that lands and doesn't crit:
+-- Penance's three bolts each roll, Power Word: Shield and Renew's ticks never do. The buff's one
+-- charge goes to the next Lesser Heal, Heal, Flash Heal, Greater Heal, Prayer of Healing, Holy
+-- Nova or Penance cast, and that cast crits (every target of Prayer of Healing and Holy Nova);
+-- Power Word: Shield, Renew and Prayer of Mending leave it (28 of 28 shields in the log). On
+-- Penance one bolt takes it: 30 of 30 in the log crit and took the charge as they landed. A
+-- spell far under your level rolls less: clamp((its level + 32 - yours) / 20, 0, 1) of the chance.
+-- Any other block: one roll and no spend.
+local REVELATION_PRIEST = {
+  ROLLS = { PENANCE = 3, PWS = 0, RENEW = 0 },
+  SPENDS = { LESSER = 1, HEAL = 1, FLASH = 1, BH = 1, GH = 1, POH = 1, NOVA = 1, PENANCE = 1 / 3 },   -- of a cast's heal
+  NO_CRIT = { PWS = true, RENEW = true },
+}
+
+local function levelShare(E, key, rank, level)
+  local sp = E.SPELLS and E.SPELLS[key]
+  local rk = sp and sp.ranks and sp.ranks[rank or #sp.ranks]
+  if not rk or not rk.lvl then return 1 end
+  return math.max(0, math.min(1, (rk.lvl + 32 - level) / 20))
+end
+
+-- Revelation's average as a crit chance on every heal that can crit (the engine's flat crit):
+-- what its crits add, over what all those heals are. A proc from Penance's first or second bolt
+-- goes to the next bolt; any other to the next cast that uses it, by how often you cast each, if
+-- one comes within the buff's 15 s. The filler's casts in the pauses (5-second rule) and Inner
+-- Focus's Prayers of Healing count with the blocks. c: your crit without it (crits don't roll
+-- it, and a crit it forces on one that would have anyway adds nothing). nil: nothing to count.
+local function revelationPriest(E, S, base, c)
+  local level = S.st.level or S.input.level or 60
+  local fl = math.max(1, S.input.settings.fightLength or 1)
+  local T = REVELATION_PRIEST
+  local blocks = {}
+  for _, s in ipairs(base.steps or {}) do
+    blocks[#blocks + 1] = { key = s.key, rank = s.rank, n = (s.casts or 0) + (s.pauseCasts or 0),
+                            per = s.perCast or (s.casts or 0) > 0 and (s.raw or 0) / s.casts or 0 }
+  end
+  local inf = base.innerFocus
+  if inf and (inf.casts or 0) > 0 then blocks[#blocks + 1] = { key = "POH", rank = inf.rank, n = inf.casts, per = inf.perCast or 0 } end
+  local rolls, inside, spendCasts, spendHeal, critable = 0, 0, 0, 0, 0
+  for _, b in ipairs(blocks) do
+    if b.n > 0 then
+      local r = b.n * (T.ROLLS[b.key] or 1) * levelShare(E, b.key, b.rank, level)
+      if b.key == "PENANCE" then
+        -- the first two bolts' procs crit the next bolt; the last one's waits for the next cast
+        inside = inside + r * 2 / 3 * b.per / 3
+        r = r / 3
+      end
+      rolls = rolls + r
+      if T.SPENDS[b.key] then
+        spendCasts = spendCasts + b.n
+        spendHeal = spendHeal + b.n * b.per * T.SPENDS[b.key]
+      end
+      if not T.NO_CRIT[b.key] then critable = critable + b.n * b.per end
+    end
+  end
+  if critable <= 0 then return nil end
+  -- the heal its crits land on, over the fight
+  local landed = inside
+  if spendCasts > 0 then
+    landed = landed + rolls * (1 - math.exp(-15 * spendCasts / fl)) * spendHeal / spendCasts
+  end
+  return 100 * 0.08 * (1 - c) * landed * (1 - c) / critable
+end
+
 -- A proc as the stats it gives on average over your fight (gear units: E.StatDelta's).
 --   Insight: 35% a heal, then 45 s before it can again, +100% spirit for 10 s (the game's spell
 --     row): up for 10 / (45 + the wait for a proc), your spirit that much more on average.
---   Revelation: your next spell crits; 8% a cast (the rate wowsims observed; the game files
---     don't state it), the next a direct heal as often as your casts are: each direct heal
---     8% x that share more likely to crit, of what wasn't a crit.
+--   Revelation: 8% on a heal that doesn't crit (wowsims' rate; Mercy's raid log: 38 of 418 Penance
+--     bolts, 7 of 75 Greater Heals), and the next spell that uses it crits. A priest's is counted
+--     per block (revelationPriest); a paladin's as before: each direct heal 8% x the share of
+--     casts that aren't Renew more likely to crit, of what wasn't a crit.
 function CR.ProcStats(E, S, proc, base)
   local cps, direct = castsOf(base, S.input.settings.fightLength)
   if proc == "insight" then
@@ -242,6 +308,12 @@ function CR.ProcStats(E, S, proc, base)
     local spirit = S.st.spirit - (S.st.insightSpirit or 0)
     return { spirit = share * spirit / math.max(0.01, m.spirit) }, share
   elseif proc == "revelation" then
+    if E.SPELLS and E.SPELLS.PENANCE then
+      -- your crit without Revelation's average (Core.lua adds it to your stats when it's on your weapon)
+      local worn = S.st.wornProc and S.st.wornProc.revelation and S.st.wornProc.revelation.crit or 0
+      local crit = revelationPriest(E, S, base, math.max(0, math.min(1, (S.st.crit or 0) - worn / 100)))
+      if crit then return { crit = crit }, 0.08 end
+    end
     return { crit = 8 * direct * (1 - math.min(1, S.st.crit or 0)) }, 0.08
   end
   return {}

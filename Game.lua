@@ -460,6 +460,10 @@ local PATTERNS = {
   { "critical strike with spells by (%d+%.?%d*)%%", "crit" },
   { "critical strike with holy spells by (%d+%.?%d*)%%", "crit" },
   { "spell critical strike chance by (%d+%.?%d*)%%", "crit" },
+  -- Forever's crit rating is shared: "a critical strike by 0.5%" (no "with spells", e.g.
+  -- Sorrow's Reflection) raises spell crit too (wowsims/forever: StatCritRating feeds the
+  -- melee, ranged and spell percents alike; the Gear tab already counts it, critR / 14)
+  { "chance to get a critical strike by (%d+%.?%d*)%%", "crit" },
   { "casting speed by (%d+%.?%d*)%%", "haste" },
 }
 

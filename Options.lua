@@ -251,6 +251,34 @@ function O.PlaystyleName(key)
   local r = E.BUILTIN_ROTATIONS[key]
   return r and r.name or ""
 end
+-- What each playstyle in the menu heals per second (after overheal) with your stats now,
+-- as the Math tab would show it once picked: yours and, with Best for you, the built-ins
+-- come from Core.lua; the rest are worked out when the menu opens, once a state.
+local hpsCache = {}
+function O.PlaystyleHPS(key)
+  local S = ns.State and ns.State()
+  if not (S and S.weights and E.ROTATIONS[key]) then return nil end
+  if hpsCache.state ~= S then hpsCache = { state = S } end
+  if hpsCache[key] == nil then
+    local res
+    if key == S.rotation then
+      res = S.weights.base
+    elseif S.menuHPS and S.menuHPS[key] then
+      res = { ehps = S.menuHPS[key] }
+    else
+      local set = S.input.settings
+      local ok, r = pcall(E.Rotation, key, S.st, E.Talents(S.input.talents, set.rules, set.overrides), set)
+      res = ok and r or nil
+    end
+    hpsCache[key] = res and res.ehps or false
+  end
+  return hpsCache[key] or nil
+end
+-- "Penance + raid shields (693)"
+function O.PlaystyleLabel(key)
+  local hps = O.PlaystyleHPS(key)
+  return O.PlaystyleName(key) .. (hps and string.format(" (%.0f)", hps) or "")
+end
 local function CountsAs(parent, x, y, w)
   local label = Label(parent, "Counts you as", "GameFontNormal", x, y - 6)
   local lhit = CreateFrame("Frame", nil, parent)
@@ -269,20 +297,26 @@ local function CountsAs(parent, x, y, w)
     dd:SetWidth(w)
     dd:SetupMenu(function(_, root)
       for i, k in ipairs(playstyleKeys()) do
-        local radio = root:CreateRadio(O.PlaystyleName(k), function(v) return current() == v end, pick, k)
+        -- the window's refresh only needs the closed field's text: no model runs then
+        local radio = root:CreateRadio(O.quietMenu and O.PlaystyleName(k) or O.PlaystyleLabel(k),
+          function(v) return current() == v end, pick, k)
         if radio and radio.SetTooltip then
           radio:SetTooltip(function(tooltip)
             tooltip:SetText(O.PlaystyleName(k), 1, 1, 1)
             local r = E.ROTATIONS[k]
             tooltip:AddLine(k == E.BEST and "The best way to use the spells you know, with your gear, talents and " ..
               "these settings. Worked out again when they change." or (r and r.help or ""), nil, nil, nil, true)
+            local hps = O.PlaystyleHPS(k)
+            if hps then tooltip:AddLine(string.format("Heals %.0f per second (after overheal) with your stats now.", hps), 1, 0.82, 0, true) end
           end)
         end
         if i == 1 and root.CreateDivider then root:CreateDivider() end
       end
     end)
     if dd.SetSelectionTranslator then dd:SetSelectionTranslator(function() return O.PlaystyleName(current()) end) end
-    O.rows[#O.rows + 1] = function() if dd.GenerateMenu then pcall(dd.GenerateMenu, dd) end end
+    O.rows[#O.rows + 1] = function()
+      if dd.GenerateMenu then O.quietMenu = true; pcall(dd.GenerateMenu, dd); O.quietMenu = false end
+    end
   else
     dd = Button(parent, "", w, 20, function()
       local keys, at = playstyleKeys(), 1

@@ -93,6 +93,7 @@ local function bestPlaystyle(st, input)
   return bestCache.def
 end
 ns.BestPlaystyleCache = function() return bestCache end   -- tests
+local guardCache = {}   -- Best against the built-ins with your stats now (Rebuild)
 
 local function Rebuild()
   local db = ns.db
@@ -175,7 +176,7 @@ local function Rebuild()
   -- the playstyle Holy Math counts with: one of the built-ins you chose on the Stats
   -- tab, else the best for you (Renew filler while your stats can't be read)
   local best = (not st.invalid) and bestPlaystyle(st, input) or nil
-  if best then E.ROTATIONS[E.BEST] = E.RotationFromPlaystyle(best) end
+  if best then E.ROTATIONS[E.BEST] = E.PlaystyleRotation(best) end
   local chosen = db.rotation and E.BUILTIN_ROTATIONS[db.rotation]
   local rot
   if chosen and not chosen.sheetOnly and not (chosen.requires and (t[chosen.requires] or 0) <= 0) then
@@ -265,9 +266,39 @@ local function Rebuild()
       st.orig = orig
     end
   end
+  -- "Best for you" against the built-ins with your stats now: the search ran on your stats
+  -- before what you wear was added, and is kept until your talents or settings change, so
+  -- a built-in can come out ahead; then Best is that one. menuHPS: what each built-in heals,
+  -- for the "Counts you as" menu (Options.lua). Run again only when your stats or the
+  -- search's result change (a buff that changes nothing doesn't).
+  local menuHPS
+  if rot == E.BEST and not st.invalid and E.BuiltinResults then
+    local parts = { bestCache.key }
+    for k, v in pairs(st) do if type(v) ~= "table" then parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end end
+    table.sort(parts)
+    local key = table.concat(parts, ",")
+    if guardCache.key ~= key then
+      local ok, err = pcall(function()
+        local set = input.settings
+        local tw = E.Talents(input.talents, set.rules, set.overrides)
+        local mine = E.Rotation(E.BEST, st, tw, set)
+        if not mine then return end
+        local results = E.BuiltinResults(st, tw, set)
+        local hps = {}
+        for k, r in pairs(results) do hps[k] = r.ehps end
+        guardCache = { key = key, hps = hps, top = E.BestOverBuiltins({ def = best, res = mine }, results) }
+      end)
+      if not ok then ns.LogError("best", err); guardCache = {} end
+    end
+    if guardCache.top and guardCache.top.builtin then
+      best = guardCache.top.def
+      E.ROTATIONS[E.BEST] = E.PlaystyleRotation(best)
+    end
+    menuHPS = guardCache.hps
+  end
   local weights = (not st.invalid) and E.Weights(rot, st, input) or nil
   state = { input = input, st = st, gameSt = gameSt, t = t, info = info, rotation = rot, best = best, weights = weights,
-            time = time() }
+            menuHPS = menuHPS, time = time() }
   -- "Your spells": plans compared, best mix, spell table (each on its own, so one
   -- failing doesn't take the others down)
   if weights then

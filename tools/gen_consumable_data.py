@@ -53,9 +53,11 @@ def class_mask(allow):
 
 
 
-# proto Stat: 3 intellect, 4 healing power, 13 spirit, 30 mana, 31 MP5; PseudoStat 15: spell crit %
+# proto Stat: 3 intellect, 4 healing power, 13 spirit, 30 mana, 31 MP5; PseudoStat 15: spell crit %,
+# 22: spell haste % (an enchant's: Enchant Gloves - Minor Haste, +1% melee, ranged and spell haste)
 STAT = {3: "int", 4: "healing", 13: "spirit", 30: "mana", 31: "mp5"}
 SPELL_CRIT_PSEUDO = 15
+SPELL_HASTE_PSEUDO = 22
 
 # The rows: one of each can be up at once, as a Forever raid consumables guide has it (Discord, Dec 2026):
 # a flask; elixirs of different kinds stack (healing, MP5), but the crit of Owl, Sages, Whale, Grizzly
@@ -198,6 +200,7 @@ for c in d["consumables"]:
 
 # --- drop what something in its row beats in every stat at the same or a lower level ---
 KEYS = ("healing", "int", "spirit", "mp5", "crit", "mana")
+ENCHANT_KEYS = KEYS + ("haste",)               # an enchant can also give spell haste %
 
 
 def beats(a, b):
@@ -249,8 +252,10 @@ for e in d["enchants"]:
     ps = e.get("pseudoStats") or []
     if len(ps) > SPELL_CRIT_PSEUDO and ps[SPELL_CRIT_PSEUDO]:
         st["crit"] = ps[SPELL_CRIT_PSEUDO]
+    if len(ps) > SPELL_HASTE_PSEUDO and ps[SPELL_HASTE_PSEUDO]:
+        st["haste"] = ps[SPELL_HASTE_PSEUDO]
     proc = PROCS.get(e["effectId"], "")
-    if not proc and not any(st.get(k, 0) > 0 for k in ("healing", "int", "spirit", "mp5", "crit", "mana")):
+    if not proc and not any(st.get(k, 0) > 0 for k in ENCHANT_KEYS):
         continue
     if not e.get("sources") and not (e.get("spellId", 0) < 100000 and (e.get("quality") or 0) <= 1):
         continue
@@ -280,20 +285,21 @@ for x in enchants:
     seen.add((x["row"], x["id"]))
     uniq.append(x)
 enchants = uniq
-WORD = {"healing": "healing", "int": "intellect", "spirit": "spirit", "mp5": "MP5", "crit": "% crit", "mana": "mana"}
+WORD = {"healing": "healing", "int": "intellect", "spirit": "spirit", "mp5": "MP5", "crit": "% crit", "mana": "mana",
+        "haste": "% haste"}
 names = {}
 for x in enchants:
     names.setdefault((x["row"], x["name"]), []).append(x)
 for lst in names.values():
     if len(lst) > 1:
         for x in lst:
-            x["name"] += " (" + ", ".join("+%g %s" % (v, WORD[k]) if k != "crit" else "+%g%% crit" % v
+            x["name"] += " (" + ", ".join("+%g %s" % (v, WORD[k]) if k not in ("crit", "haste") else "+%g%% %s" % (v, k)
                                          for k, v in sorted(x["stats"].items())) + ")"
 # what another enchant of its row beats in every stat (no proc) is hidden, as for consumables
 for b in enchants:
     b["hidden"] = (not b["proc"]) and any(
-        a is not b and a["row"] == b["row"] and not a["proc"] and (a["cls"] & b["cls"]) == b["cls"] and all(a["stats"].get(k, 0) >= b["stats"].get(k, 0) for k in KEYS)
-        and (any(a["stats"].get(k, 0) > b["stats"].get(k, 0) for k in KEYS) or a["id"] < b["id"])
+        a is not b and a["row"] == b["row"] and not a["proc"] and (a["cls"] & b["cls"]) == b["cls"] and all(a["stats"].get(k, 0) >= b["stats"].get(k, 0) for k in ENCHANT_KEYS)
+        and (any(a["stats"].get(k, 0) > b["stats"].get(k, 0) for k in ENCHANT_KEYS) or a["id"] < b["id"])
         for a in enchants)
 enchants.sort(key=lambda x: (ENCHANT_ROWS.index(x["row"]), x["id"]))
 
@@ -347,15 +353,16 @@ w("  -- by the stat, every rank's spell id")
 w("  raidBuffs = { %s }," % ", ".join("%s = { %s }" % (k, ", ".join(str(i) for i in raid_buffs[k]))
                                      for k in sorted(raid_buffs)))
 w("  -- enchants: the slot rows, in order, then each: enchant (effect) id, the item that teaches or puts it on")
-w("  -- (0: none), its spell, name, row, healing, intellect, spirit, MP5, spell crit %, maximum mana, its proc")
+w("  -- (0: none), its spell, name, row, healing, intellect, spirit, MP5, spell crit %, maximum mana, spell")
+w("  -- haste %, its proc")
 w("  -- (\"insight\", \"revelation\" or \"\"), 1 when another of its row beats it in every stat, and who can use it")
 w("  enchantRows = { %s }," % ", ".join(lua(r) for r in ENCHANT_ROWS))
 w("  enchants = {")
 for x in enchants:
     st = x["stats"]
-    w("    {%d,%d,%d,%s,%s,%g,%g,%g,%g,%g,%g,%s,%d,%d}," % (x["id"], x["item"], x["spell"], lua(x["name"]), lua(x["row"]),
+    w("    {%d,%d,%d,%s,%s,%g,%g,%g,%g,%g,%g,%g,%s,%d,%d}," % (x["id"], x["item"], x["spell"], lua(x["name"]), lua(x["row"]),
       st.get("healing", 0), st.get("int", 0), st.get("spirit", 0), st.get("mp5", 0), st.get("crit", 0), st.get("mana", 0),
-      lua(x["proc"]), 1 if x["hidden"] else 0, x["cls"]))
+      st.get("haste", 0), lua(x["proc"]), 1 if x["hidden"] else 0, x["cls"]))
 w("  },")
 w("}")
 w("-- Holy Math has models for priests and paladins: another class leaves the rows unread; each keeps its own")
@@ -364,7 +371,7 @@ w("local bit = ({ PRIEST = 1, PALADIN = 2 })[class or \"\"]")
 w("if ns and class and not bit then D.items, D.enchants = {}, {}; return D end")
 w("local function mine(m) return not (ns and bit) or m % (bit * 2) >= bit end")
 w("for _, list in ipairs({ \"items\", \"enchants\" }) do")
-w("  local kept, col = {}, (list == \"items\") and 15 or 14")
+w("  local kept, col = {}, 15                              -- who can use it: column 15 in both")
 w("  for _, r in ipairs(D[list]) do if mine(r[col]) then kept[#kept + 1] = r end end")
 w("  D[list] = kept")
 w("end")
@@ -384,11 +391,11 @@ w("  if not it.hidden then table.insert(D.byRow[it.row], it) end")
 w("end")
 w("for i, r in ipairs(D.enchants) do")
 w("  local st = {}")
-w("  for j, k in ipairs({ \"healing\", \"int\", \"spirit\", \"mp5\", \"crit\", \"mana\" }) do")
+w("  for j, k in ipairs({ \"healing\", \"int\", \"spirit\", \"mp5\", \"crit\", \"mana\", \"haste\" }) do")
 w("    if r[5 + j] ~= 0 then st[k] = r[5 + j] end")
 w("  end")
 w("  D.enchants[i] = { id = r[1], item = r[2], spell = r[3], name = r[4], row = r[5], stats = st,")
-w("    proc = r[12] ~= \"\" and r[12] or nil, hidden = r[13] == 1, enchant = true, cls = r[14] }")
+w("    proc = r[13] ~= \"\" and r[13] or nil, hidden = r[14] == 1, enchant = true, cls = r[15] }")
 w("end")
 w("D.enchantByRow = {}")
 w("for _, e in ipairs(D.enchants) do")

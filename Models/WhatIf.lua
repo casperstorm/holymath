@@ -445,7 +445,7 @@ function WI.State(E, S, run, yield)
   local key, rot = run.rotKey, nil
   if not key then
     key = WI.KEY
-    rot = E.RotationFromPlaystyle(run.def)
+    rot = (E.PlaystyleRotation or E.RotationFromPlaystyle)(run.def)
     rot.sheetOnly = true
   end
   local function rotate(st, t, set)

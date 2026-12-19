@@ -237,7 +237,7 @@ end
 -- An enchant in a few words for its tooltip line: what it gives ("+8 Int", "+4 Int, +4 Spirit"),
 -- or its proc's name (Insight).
 local ENCHANT_WORDS = { { "healing", "+%d Healing" }, { "int", "+%d Int" }, { "spirit", "+%d Spirit" },
-  { "mp5", "+%d MP5" }, { "crit", "+%d%% Crit" }, { "mana", "+%d Mana" } }
+  { "mp5", "+%d MP5" }, { "crit", "+%d%% Crit" }, { "mana", "+%d Mana" }, { "haste", "+%g%% Haste" } }
 function ns.EnchantWords(e)
   if e.proc then return (e.proc:gsub("^%l", string.upper)) end
   local parts = {}

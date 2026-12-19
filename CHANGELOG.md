@@ -1,5 +1,15 @@
 # Holy Math
 
+## 2.11.0
+
+- **Arrows on bag and bank items.** A green arrow on an item that is an upgrade, a red one pointing down on a downgrade, by the same number as the item tooltip. Switch them off under **Tooltips and minimap...** on the Stats tab. `/hm bags` lists what it found.
+- **Item values fixed.** A stat on an item (or a stat change you try) could be credited with a better spell rank that the search happened to find once that stat was added, for example a Greater Heal rank switch with a shield playstyle. That made +18 healing on bracers look worth about three times as much per point as a +24 healing enchant. Now the change is counted from your stats as they are, with the better ranks, so only the stat itself counts.
+- **"Best for you" with raid shields.** With Soul Warding, the search now also tries a shield on whoever takes damage next on every free global cooldown, as *Penance + raid shields* does. It's never left below a built-in playstyle: if one heals more with your stats now, Best for you is that one.
+- **HPS in the playstyle menu.** "Counts you as" shows what each playstyle heals per second with your stats now, beside its name and in its tooltip.
+- **Revelation counted spell by spell** for a priest. It rolls 8% on each heal that doesn't crit (each Penance bolt rolls), and the next Lesser Heal, Heal, Flash Heal, Greater Heal, Prayer of Healing, Holy Nova or Penance crits. Power Word: Shield, Renew and Prayer of Mending don't roll it or use it, and on Penance it crits one bolt (a raid log of 60 procs: 28 of 28 shields left it, 30 of 30 Penance bolts used it). A paladin's is counted as before.
+- **Enchant Gloves - Minor Haste** (+1% haste) is on the Enchants tab. Before, Holy Math didn't know it, so gloves with it counted as unenchanted.
+- **Crit from "chance to get a critical strike"** (no "with spells", as on Sorrow's Reflection) now counts in item tooltips. Crit on Forever counts for spells too; the Stats tab already counted it.
+
 ## 2.10.0
 
 - **The Consumables tab follows the raid consumables list.**

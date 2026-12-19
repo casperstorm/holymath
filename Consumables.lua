@@ -215,9 +215,11 @@ function O.TabTipLines(tt)
       tt:AddLine("Insight: 35% a heal, then 45 s before it can again; +100% spirit for 10 s. Counted as the spirit it " ..
         "gives on average over your fight.", 0.6, 0.6, 0.6, true)
     elseif it.proc == "revelation" then
-      tt:AddLine("Revelation: your next spell crits, 8% a cast (a rate measured in play, not from the game's files); " ..
-        "wasted on a heal over time" .. ((ns.model and ns.model.SPELLS and ns.model.SPELLS.RENEW) and " (Renew)" or "") ..
-        ". Counted as the crit it gives your direct heals on average.", 0.6, 0.6, 0.6, true)
+      local priest = ns.model and ns.model.SPELLS and ns.model.SPELLS.PENANCE
+      tt:AddLine("Revelation: 8% on a heal that doesn't crit (a rate measured in play, not from the game's files), " ..
+        "and your next spell crits" .. (priest and (": Power Word: Shield, Renew and Prayer of Mending don't roll it or " ..
+        "use it, and on Penance it crits one bolt") or "; wasted on a heal over time") ..
+        ". Counted as the crit it gives your heals on average.", 0.6, 0.6, 0.6, true)
     end
   elseif it.potion then
     if e.worn then

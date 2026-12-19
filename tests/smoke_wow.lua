@@ -798,6 +798,12 @@ do
     "Equip: Improves your chance to get a Critical Strike with Spells by 1.0%.",
     "Use: Increases your Spell Hit chance by 7% for 20 sec. (5 Min Cooldown)" } }
   EXPECT["Eye of the Beast"] = { crit = 1, hasUse = true }
+  -- the 19 Dec screenshot: plain "a critical strike" (Forever's shared crit rating) is spell crit too
+  items[#items + 1] = { name = "Sorrow's Reflection", lines = { "Binds when picked up", "Ranged", "Wand",
+    "107 - 201 Nature Damage", "+4 Stamina", "Equip: Improves your chance to get a critical strike by 0.5%.",
+    "Equip: Increases healing done by up to 24 and damage done by up to 8 for all magical spells and effects.",
+    "Requires Level 60" } }
+  EXPECT["Sorrow's Reflection"] = { crit = 0.5, healing = 24 }
   for _, it in ipairs(items) do
     local got, want = ns.Game.StatsFromLines(it.lines), EXPECT[it.name]
     local same = want ~= nil
@@ -1588,7 +1594,41 @@ do
   function fake:SetText(t) self.lines = { t } end
   function fake:AddLine(t) self.lines[#self.lines + 1] = t end
   radios[1].tip(fake)
-  expect(#fake.lines == 2, "... each explains itself on hover")
+  expect(#fake.lines == 3 and fake.lines[3]:find("^Heals %d+ per second"), "... each explains itself on hover, with what it heals")
+  -- each with what it heals in brackets, and the best for you never below a built-in
+  local bestN, top, every = nil, 0, true
+  for i, r in ipairs(radios) do
+    local n = tonumber(r.text:match(" %((%d+)%)$"))
+    if not n then every = false elseif i == 1 then bestN = n else top = math.max(top, n) end
+  end
+  expect(every and bestN and bestN >= top and bestN == math.floor(S0.weights.base.ehps + 0.5),
+    "... each with its HPS in brackets, Best for you the highest (" .. table.concat(names, " | ") .. ")")
+  local quiet = {}
+  O.quietMenu = true
+  dd.gen(dd, { CreateRadio = function(_, text) quiet[#quiet + 1] = text; return {} end, CreateDivider = function() end })
+  O.quietMenu = false
+  expect(#quiet == #radios and not table.concat(quiet, "|"):find("%(%d+%)"), "... but a window refresh works out no HPS for it")
+  -- a built-in that heals more than the search's pick with your stats now is Best for you
+  do
+    local M, realBuild = ns.model, ns.model.BuildPlaystyle
+    M.BuildPlaystyle = function(use, st, input)
+      local r = realBuild(use, st, input)
+      r.def = { name = "Flash Heal filler", steps = { { spell = "FLASH", how = "fill", tank = true } } }
+      return r
+    end
+    ns.db.settings.fightLength = ns.db.settings.fightLength + 1     -- searched again
+    ns.MarkDirty()
+    local S1 = ns.State()
+    local top = 0
+    for _, v in pairs(S1.menuHPS or {}) do top = math.max(top, v) end
+    expect(S1.rotation == M.BEST and S1.best and S1.best.builtin and S1.best.name == M.BUILTIN_ROTATIONS[S1.best.builtin].name
+      and math.abs(S1.weights.base.ehps - top) < 1e-6,
+      "a built-in that heals more than the search's pick is Best for you (" .. tostring(S1.best and S1.best.name) .. ")")
+    M.BuildPlaystyle = realBuild
+    ns.db.settings.fightLength = ns.db.settings.fightLength - 1
+    ns.MarkDirty()
+    expect(not ns.State().best.builtin, "... and the search's own again once it heals most")
+  end
   for _, r in ipairs(radios) do if r.data == "ghFill" then r.setSel(r.data) end end
   expect(HolyMathDB.PRIEST.rotation == "ghFill" and ns.State().rotation == "ghFill", "picking a built-in: Holy Math counts that")
   O.controls.Defaults.scripts.OnClick(O.controls.Defaults)

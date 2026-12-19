@@ -1397,6 +1397,39 @@ do
   ok("the strip: with Soul Warding shields go back to back", second and (second - first) < 4)
 end
 
+-- A stat's worth isn't credited with a rank the search missed: with the maintainer's Disc stats
+-- (/hm dump, 17 Dec 2026, spirit moved to 280) the search keeps Greater Heal rank 4 though rank 3
+-- heals more, and +18 healing found rank 3: worth 0.21 a point there, and 0.14 taken off (19 Dec 2026)
+do
+  local function ok(label, cond) near(label, cond and 1 or 0, 1) end
+  local inp = { level = 60, consumables = {}, regenPerSpirit = 5 * E.DATA.regen.perSpirit,
+    buffs = { kings = false, shadowSpirit = false }, race = { troll = true },
+    talents = { spiritualGuidance = 0, renewedHope = 5, improvedPWS = 3, innerFocus = 1, holyBinding = 1, prayerOfMending = 0,
+      divineFury = 5, litanyOfLight = 0, meditation = 3, soulWarding = 1, holySpecialization = 5, mentalStrength = 5,
+      improvedHealing = 3, inspiration = 3, improvedRenew = 0, penance = 1, spiritualHealing = 0, divineAegis = 3,
+      twinDisciplines = 5, mentalAgility = 3, powerInfusion = 1 },
+    settings = { fightLength = 180, pullEvery = 600, includeInspiration = true, manaTidesInGroup = 1, pomHits = 3,
+      defaultsV3 = true, imperfectPlay = 0.8, powerInfusionOut = false, groupHits = 5, tankRawDTPS = 1200, tankArmor = 6000,
+      inspirationIntoTank = 0.8, shieldWasteV2 = true, innervate = false, litanyAlternation = 0.5, shadowSpiritBuff = false,
+      potions = { { key = "majorMana", n = 99 } },
+      overheal = { PENANCE = 0.25, GH = 0.25, PWS = 0.15, POH = 0.35, LESSER = 0.25, RENEW = 0.25, HEAL = 0.25, POM = 0.15,
+        SELF = 0.85, FLASH = 0.25, BH = 0.25, NOVA = 0.45 },
+      known = { HEAL = 4, PENANCE = 4, POH = 4, GH = 4, RENEW = 9, FLASH = 7, LESSER = 3, PWS = 10 } } }
+  local st = { wornHeal = 0, manaPool = 5116, haste = 0.1499999237060547, spelldamage = 256, int = 268, level = 60,
+    spirit = 256, critMulti = 1.5, healing = 518, crit = 0.2667820733178711, combatRegen = 95.62500953674316,
+    oocRegen = 191.2500190734863, mp5 = 71.7272080315484, healingFromSpirit = 0 }
+  for k, v in pairs(E.StatDelta(inp, "spirit")) do st[k] = (st[k] or 0) + v * (280 - 256) end
+  local use = {}
+  for _, k in ipairs(E.BUILD_SPELLS) do use[k] = true end
+  E.ROTATIONS[E.BEST] = E.RotationFromPlaystyle(E.BuildPlaystyle(use, st, inp).def)
+  local w = E.Weights(E.BEST, st, inp)
+  local up = E.Compare(E.BEST, st, inp, { healing = 18 }) / 18
+  local down = -E.ConsumableCompare(E.BEST, st, inp, { healing = -24 }, w.base) / 24
+  E.ROTATIONS[E.BEST] = nil
+  ok(string.format("healing on an item (%.3f a point) and on an enchant (%.3f) within 10%%", up, down),
+    math.abs(up - down) <= 0.1 * down)
+end
+
 print("-- Gear tab: the best gear for you at your level (Models/GearSolve.lua)")
 do
   E.SPELLS = E.copy(E.GAME_SPELLS)
@@ -1515,6 +1548,38 @@ do
     local hasPen = false
     for _, d in ipairs(disc.def.steps) do if d.spell == "PENANCE" then hasPen = true end end
     ok("Discipline: Penance is in its best playstyle (" .. disc.def.name .. ")", hasPen)
+    -- Best for you never below a built-in you could pick, the Penance ones too (19 Dec 2026:
+    -- "Greater Heal filler + Shield" 635 under "Penance + raid shields" 693: the search only
+    -- shielded the tank)
+    local dt = E.Talents(dinp.talents, dinp.settings.rules)
+    for _, fl in ipairs({ 60, 120, 180, 300 }) do
+      local fi = E.copy(dinp)
+      fi.settings.fightLength = fl
+      local fst = E.Derive(fi)
+      local b = E.BuildPlaystyle(use, fst, fi)
+      local beaten = {}
+      for key, res in pairs(E.BuiltinResults(fst, dt, fi.settings)) do
+        if res.ehps > b.result.ehps + 1e-6 then beaten[#beaten + 1] = string.format("%s %.0f", key, res.ehps) end
+      end
+      E.ROTATIONS[E.BEST] = E.PlaystyleRotation(b.def)
+      local again = E.Rotation(E.BEST, fst, dt, fi.settings)
+      E.ROTATIONS[E.BEST] = nil
+      ok(string.format("Discipline, %d s: %s (%.0f) beats every built-in (beaten by: %s), and runs as found (%.0f)", fl,
+        b.def.name, b.result.ehps, table.concat(beaten, ", "), again.ehps),
+        #beaten == 0 and math.abs(again.ehps - b.result.ehps) < 1e-6 and E.PlaystyleProblem(b.def) == nil)
+    end
+    -- shields on everyone are among the mixes, named for them
+    local raid = E.BuildName({ steps = { { spell = "PENANCE", how = "cd", tank = true }, { spell = "PWS", how = "cd", tank = true },
+      { spell = "PWS", how = "cd" }, { spell = "GH", how = "fill", tank = true } } })
+    ok("a mix with shields on everyone is named for them (" .. raid .. ")", raid == "Raid shields + Greater Heal")
+    -- the Penance built-ins as blocks run as themselves (a shield every 4 s stays one every 4 s)
+    for _, key in ipairs({ "penRaid", "penParty" }) do
+      local a = E.Rotation(key, E.Derive(dinp), dt, dinp.settings)
+      E.ROTATIONS.__rt = E.RotationFromPlaystyle(E.PlaystyleFromRotation(E.BUILTIN_ROTATIONS[key]))
+      local b = E.Rotation("__rt", E.Derive(dinp), dt, dinp.settings)
+      E.ROTATIONS.__rt = nil
+      near(key .. " as blocks heals the same", b.ehps, a.ehps, 1e-9)
+    end
   end
   -- the Gear tab's filters: where items come from, the zones they drop in, random suffixes, what you have
   do
@@ -2024,6 +2089,30 @@ do
   end
   ok(string.format("Superior Spirit on your bracers: ticked (%.1f), Healing Power counted over it (%.1f)", spi2.d, heal2.d),
     spi2.worn and math.abs(heal2.d - (val("wrist", "Enchant Bracer - Healing Power") - spi2.d)) < 0.6)
+  -- Enchant Gloves - Minor Haste: +1% melee, ranged and spell haste (wowsims' pseudo stats; 19 Dec
+  -- 2026, Casper wears it): in the data, and on your gloves the others count in its place
+  local mh = ench("Enchant Gloves - Minor Haste", "hands")
+  ok("Minor Haste: on the hands row, +1% haste, listed", mh and mh.stats.haste == 1 and not mh.hidden
+    and next(mh.stats, next(mh.stats)) == nil)
+  do
+    local sh = E.copy(sin)
+    sh.gear.haste = 1                                   -- the enchant's 1%, in your stats as the game has it
+    local Sh = { st = E.Derive(sh), input = sh, rotation = "renew" }
+    local function row(ids)
+      local r = CR.RankEnchants({ E = E, D = C, S = Sh, ids = ids, only = "hands" })
+      local by = {}
+      for _, e in ipairs(r.rows[1].items) do by[e.it.name] = e end
+      return by
+    end
+    local on, off = row({ [10] = 931 }), row({})
+    local hst, kit = on["Enchant Gloves - Minor Haste"], on["Mystic Rugged Armor Kit"]
+    local worth = -E.ConsumableCompare("renew", Sh.st, sh, { haste = -1 })
+    ok(string.format("Minor Haste on your gloves: ticked, worth taking 1%% haste off (%.2f HPS)", hst.d),
+      hst.worn and hst.d > 0 and math.abs(hst.d - worth) < 1e-6)
+    ok(string.format("Rugged Armor Kit counted in its place (%.2f), not over nothing (%.2f)", kit.d, kit.over),
+      math.abs(kit.over - kit.d - hst.d) < 1e-6 and kit.d < off["Mystic Rugged Armor Kit"].d + 0.05
+      and kit.d < kit.over)
+  end
   -- the item tooltips' enchant line (CR.EnchantChange): the list's numbers, one at a time
   do
     local Sx = { st = E.Derive(sin), input = sin, rotation = "renew" }
@@ -2071,6 +2160,24 @@ do
   local w1, w2 = rv.rows[1].items[1], rv.rows[1].items[2]
   ok(string.format("Revelation on your weapon: Insight first (+%.1f over it), then Revelation (%.1f)", w1.d, w2.d),
     #rv.rows == 1 and w1.it.proc == "insight" and w1.d > 0 and w2.worn and w2.it.proc == "revelation" and w1.over > w2.over)
+  -- Revelation on a priest (Mercy's raid log, 17 Dec 2026): shields neither roll it nor use it,
+  -- Penance's first bolt with it up crits and takes it, rank 1 heals don't roll it
+  do
+    local rs = { st = E.Derive(sin), input = sin }
+    local c = rs.st.crit
+    local function rev(steps) return CR.ProcStats(E, rs, "revelation", { steps = steps }).crit or 0 end
+    local flash = { key = "FLASH", rank = 7, casts = 100, perCast = 1000, raw = 100000 }
+    local pws = { key = "PWS", rank = 10, casts = 200, perCast = 1000, raw = 200000 }
+    local fl = sin.settings.fightLength
+    near("Revelation: Flash Heal alone, 8% x (1 - crit)^2 as crit (less a proc no Flash Heal follows in 15 s)",
+      rev({ flash }), 8 * (1 - c) ^ 2 * (1 - math.exp(-15 * 100 / fl)), 1e-6)
+    near("... shields beside it don't thin it out", rev({ flash, pws }), rev({ flash }), 1e-6)
+    local n = 25
+    local pen = { key = "PENANCE", rank = 4, casts = n, perCast = 3000, raw = n * 3000 }
+    near("... Penance alone: one bolt crits for each proc (not all three)", rev({ pen }),
+      8 * (1 - c) ^ 2 * (2 + (1 - math.exp(-15 * n / fl))) / 3, 1e-6)
+    near("... rank 1 Flash Heal rolls nothing", rev({ { key = "FLASH", rank = 1, casts = 100, perCast = 300, raw = 30000 } }), 0, 1e-9)
+  end
   -- where each is the best: two straight lines crossing half way
   local br = CR.BestRanges({ xs = { 0, 100 }, series = { { it = { id = 1 }, ys = { 0, 10 } }, { it = { id = 2 }, ys = { 5, 5 } } } })
   ok("best ranges: the flat one up to where the rising one crosses it (50), the rising one after",

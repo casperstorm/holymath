@@ -385,6 +385,46 @@ function Engine.Install(E)
     return w
   end
 
+  -- The built-in playstyles the "Counts you as" dropdown offers you (talents allowing),
+  -- each with what it heals: { key = res }. accept(rot): leave one out (nil keeps all).
+  function E.BuiltinResults(st, t, set, accept)
+    local out = {}
+    for key, rot in pairs(E.BUILTIN_ROTATIONS or {}) do
+      if not rot.sheetOnly and not (rot.requires and (t[rot.requires] or 0) <= 0) and (not accept or accept(rot)) then
+        local ok, res = pcall(E.Rotation, key, st, t, set)
+        if ok and res then out[key] = res end
+      end
+    end
+    return out
+  end
+
+  -- "Best for you" is never beaten by a built-in you could pick instead: best ({ def, res })
+  -- or the built-in in results (E.BuiltinResults) that heals more, as blocks under its own
+  -- name (top.builtin: its key).
+  function E.BestOverBuiltins(best, results)
+    local top, topKey = best, nil
+    for key, res in pairs(results) do
+      if res.ehps > top.res.ehps + 1e-6 then top, topKey = { res = res }, key end
+    end
+    if topKey then
+      local rot = E.BUILTIN_ROTATIONS[topKey]
+      top.def = E.PlaystyleFromRotation(rot)
+      top.def.name, top.def.builtin, top.builtin = rot.name, topKey, topKey
+    end
+    return top
+  end
+
+  -- A playstyle as the fight model runs it: a built-in that won "Best for you" runs as
+  -- itself (under its name), the rest from their blocks.
+  function E.PlaystyleRotation(def)
+    local b = def.builtin and E.BUILTIN_ROTATIONS[def.builtin]
+    if not b then return E.RotationFromPlaystyle(def) end
+    local rot = {}
+    for k, v in pairs(b) do rot[k] = v end
+    rot.name = def.name
+    return rot
+  end
+
   -- Score a bag of item stats in effective HPS, using weights (quick estimate).
   function E.Score(stats, w)
     local s = 0
@@ -408,6 +448,25 @@ function Engine.Install(E)
     return new
   end
 
+  -- What the change is counted from: your result now, or your stats now with the new stats'
+  -- ranks if those heal more. The search can miss a better rank with your stats (it tries ranks
+  -- with Weakened Soul's figures for the ranks it started from) and find it once a stat moves:
+  -- the stat isn't credited with that (Greater Heal rank 3 over 4 made +18 healing on Casper's
+  -- bracers worth 0.23 HPS a point and the +24 healing enchant beside it 0.08, 19 Dec 2026).
+  local function sameRanks(a, b)
+    for k, v in pairs(a or {}) do if (b or {})[k] ~= v then return false end end
+    for k, v in pairs(b or {}) do if (a or {})[k] ~= v then return false end end
+    return true
+  end
+  local function countFrom(rotKey, st, t, set, base, new)
+    if not (new and new.rankChoice) or set.rankChoice or sameRanks(new.rankChoice, base.rankChoice) then return base end
+    local at = {}
+    for k, v in pairs(set) do at[k] = v end
+    at.rankChoice = new.rankChoice
+    local r = E.Rotation(rotKey, st, t, at)
+    return (r and r.ehps > base.ehps) and r or base
+  end
+
   -- Exact item comparison: apply the stat DIFFERENCE (new item minus what it
   -- replaces) through the whole model and rerun it. Unlike weights, this stays
   -- right across the points where a spell stops being mana-limited.
@@ -423,6 +482,7 @@ function Engine.Install(E)
       if n and n ~= 0 then s2 = addDelta(s2, E.StatDelta(input, stat), n) end
     end
     local new = rerun(rotKey, s2, t, set, base)
+    base = countFrom(rotKey, st, t, set, base, new)
     return new.ehps - base.ehps, (new.ehps - base.ehps) / base.ehps, new.hps - base.hps
   end
 
@@ -446,6 +506,7 @@ function Engine.Install(E)
       s2 = addDelta(s2, { manaPool = diff.mana * ((input.race and input.race.gnome) and 1.05 or 1) }, 1)
     end
     local new = rerun(rotKey, s2, t, set, base)
+    base = countFrom(rotKey, st, t, set, base, new)
     return new.ehps - base.ehps, (new.ehps - base.ehps) / base.ehps
   end
 

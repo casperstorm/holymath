@@ -14,7 +14,7 @@ The maths behind a healing **priest** or **Holy Paladin** in **World of Warcraft
 - **Consumables and enchants:** the best flask, healing, MP5, crit and health elixirs, weapon oil, food or drink, beverage, Zanza buff, potion and rune for you, and the best enchant for each slot, ranked by what each adds to your healing.
 - **Math tab:** every number worked out step by step, with your own stats in it. Click a value to type your own. At the top, **Try gear**: search for an item or Shift-click one, and see your HPS with it on (several at once too), with every number on the sheet beside yours. Nothing of yours changes.
 
-Everything updates by itself when your gear, buffs, talents or settings change. Holy Math counts you with the best way to use the spells you know, or a playstyle you pick on the Stats tab.
+Everything updates by itself when your gear, buffs, talents or settings change. Holy Math counts you with the best way to use the spells you know, or a playstyle you pick on the Stats tab (the menu shows what each heals per second with your stats).
 
 ![The Consumables tab](media/consumables.webp)
 

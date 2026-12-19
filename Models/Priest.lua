@@ -1404,7 +1404,9 @@ function E.PlaystyleFromRotation(rot)
     if s.fill then d.how = "fill"
     else
       local function is(how) d.how = how; local e = E.StepEvery(d); return e and math.abs(e - s.cap) < 1e-9 end
-      if not (is("cd") or is("up")) then
+      -- a shield on cooldown is the fight model's own (s.onCd); one every few seconds
+      -- that happens to match it stays every few seconds
+      if not ((is("cd") and (s.onCd or s[1] ~= "PWS")) or is("up")) then
         local per = 60 / s.cap
         if math.abs(per - math.floor(per + 0.5)) < 1e-9 then d.how, d.n = "pm", math.floor(per + 0.5)
         else d.how, d.n = "sec", s.cap end
@@ -1794,8 +1796,14 @@ function E.BuildCandidates(use, st, t, set)
       if fill ~= "GH" and ok("GH") then
         opts[#opts + 1] = { false, { spell = "GH", how = "pm", n = 2, tank = true }, { spell = "GH", how = "pm", n = 4, tank = true } }
       end
+      -- with the tank's shield: a shield on whoever takes damage next every free global
+      -- cooldown, before the filler (raids; a party's one every 4 s is the built-in's).
+      -- Only with Soul Warding: at full cost it never came near (17/32, 1 to 10 min, no waste)
+      local more = ok("PWS") and (t.soulWarding or 0) > 0 and #opts + 1 or nil
+      if more then opts[more] = { false, { spell = "PWS", how = "cd" } } end
       local function walk(i, picked)
         if i > #opts then
+          if more and picked[more] and not picked[1] then return end
           local steps = {}
           for _, d in ipairs(always) do steps[#steps + 1] = E.copy(d) end
           for j = 1, #opts do if picked[j] then steps[#steps + 1] = E.copy(picked[j]) end end
@@ -1814,16 +1822,20 @@ function E.BuildCandidates(use, st, t, set)
   return out
 end
 
--- "Greater Heal filler + Flash Heal + Shield": the filler, then what it weaves in
--- (Prayer of Mending and Penance go without saying), as many as fit the name.
 -- "Greater Heal filler + Shield": the filler, then what it weaves in (Prayer of
--- Mending and Penance go without saying), as many as fit the name.
+-- Mending and Penance go without saying), as many as fit the name. With shields on
+-- more than the tank, those first: "Raid shields + Greater Heal".
 local BUILD_WORD = { PWS = "Shield", RENEW = "Renew", BH = "Flash Heal", GH = "Greater Heal" }
 function E.BuildName(def)
   local steps = def.steps
-  local name = E.StepSpellName(steps[#steps].spell) .. " filler"
+  local fill = E.StepSpellName(steps[#steps].spell)
+  local name = fill .. " filler"
+  for _, d in ipairs(steps) do
+    if d.spell == "PWS" and not d.tank then name = (d.how == "cd" and "Raid" or "Party") .. " shields + " .. fill end
+  end
   for i = 1, #steps - 1 do
     local w = BUILD_WORD[steps[i].spell]
+    if steps[i].spell == "PWS" and name:find("shields") then w = nil end
     if w and #name + 3 + #w <= E.MAX_PLAYSTYLE_NAME then name = name .. " + " .. w end
   end
   return name
@@ -1866,15 +1878,36 @@ function E.BuildPlaystyle(use, st, input, yield)
   end
   if #tried == 0 then return nil, "no playstyle could be worked out" end
   table.sort(tried, function(a, b) return a.res.ehps > b.res.ehps end)
-  local best = tried[1]
-  for i = 1, math.min(5, #tried) do
-    local res = buildRun(tried[i].def, st, t, set, nil)
+  -- the best five, and the best three with shields on everyone, pick their own ranks:
+  -- those shields at top rank rank high, and would push out a mix that its own ranks
+  -- make the best (a downranked Renew filler)
+  local best, again, n = tried[1], {}, { tank = 0, raid = 0 }
+  for _, tr in ipairs(tried) do
+    local habit = "tank"
+    for _, d in ipairs(tr.def.steps) do if d.spell == "PWS" and not d.tank then habit = "raid" end end
+    n[habit] = n[habit] + 1
+    if n[habit] <= (habit == "tank" and 5 or 3) then again[#again + 1] = tr end
+  end
+  for _, tr in ipairs(again) do
+    local res = buildRun(tr.def, st, t, set, nil)
     runs = runs + 1
     yield()
-    if res and res.ehps > best.res.ehps then best = { def = tried[i].def, res = res } end
+    if res and res.ehps > best.res.ehps then best = { def = tr.def, res = res } end
   end
+  -- never below a built-in made for a talent (Penance + party shields: a shield every 4 s
+  -- isn't among the mixes; the others are), without a spell you know but didn't tick (one
+  -- you can't cast is left out of it, as the fight model does). Core.lua checks them all
+  -- again with your stats as they are now.
+  best = E.BestOverBuiltins(best, E.BuiltinResults(st, t, set, function(rot)
+    if not rot.requires then return false end
+    for _, s in ipairs(rot.steps) do
+      local k = s[1]
+      if not use[k == "BH" and "FLASH" or k] and E.BuildKnows(k, st, t, set) then return false end
+    end
+    return true
+  end))
   local def = E.copy(best.def)
-  def.name = E.BuildName(def)
+  if not best.builtin then def.name = E.BuildName(def) end
   -- the spells it was built from (those you can cast), and those ticked but not in it
   local spells, unused, inIt = {}, {}, {}
   for _, d in ipairs(def.steps) do inIt[d.spell == "BH" and "FLASH" or d.spell] = true end
