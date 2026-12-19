@@ -151,10 +151,14 @@ function GameTooltip:SetText(t) self.lines = { t } end
 GameTooltip.SetAction = function() end
 function GameTooltip:SetHyperlink(link) self.lines = { link } end
 hooksecurefunc = function(obj, name, fn)
+  if type(obj) == "string" then obj, name, fn = _G, obj, name end   -- a global function
   local orig = obj[name]
   if type(orig) ~= "function" then error("no method " .. name) end
   obj[name] = function(...) orig(...); fn(...) end
 end
+-- the bags and bank: what's in each slot, by "bag:slot"
+bagItems = {}
+C_Container = { GetContainerItemLink = function(bag, slot) return bagItems[bag .. ":" .. slot] end }
 GetActionInfo = function(slot) return "spell", 107 end
 C_Timer = { After = function(_, fn) fn() end }   -- runs at once in the fake client
 ItemRefTooltip = newFrame()
@@ -478,6 +482,106 @@ do
   expect(#GameTooltip.lines == 0, "SetAction on a spell: left to the spell post-call")
   GetActionInfo, GetMacroSpell, GameTooltip.GetOwner = realAction, realMacro, realOwner
   GameTooltip.lines = {}; GameTooltip.hmSpell = nil
+end
+
+-- arrows on your bags and bank: green up on an item the tooltip calls an Upgrade, red down on a
+-- Downgrade, nothing on the cowl you wear or what isn't gear; off in the window, back on. Forever's
+-- bags as AHPrice reads them: the combined bags (EnumerateValidItems, GetBagID/GetID), the bank's
+-- panel (a button pool, GetBankTabID/GetContainerSlotID) and the older bank slots (BankFrameItemN)
+do
+  local BA = ns.BagArrows
+  ITEMS["|Hitem:1004:0:|h"] = { loc = "INVTYPE_HEAD", lines = { "Worse Cowl", "+5 Intellect" } }
+  local function shownFrame(name)
+    local f = newFrame(name); f.shown = true
+    f.IsVisible = function(self) return self.shown == true end
+    return f
+  end
+  local function button(bag, slot, bankTab)
+    local b = shownFrame()
+    if bankTab then b.GetBankTabID = function() return bag end; b.GetContainerSlotID = function() return slot end
+    else b.GetBagID = function() return bag end; b.GetID = function() return slot end end
+    return b
+  end
+  local bags = shownFrame("ContainerFrameCombinedBags")
+  local btns = {}
+  local contents = { "|Hitem:1002:0:|h", "|Hitem:1004:0:|h", "|Hitem:1001:0:|h", "|Hitem:7777:0:|h" }
+  for i = 1, 4 do btns[i] = button(0, i); bagItems["0:" .. i] = contents[i] end
+  function bags:EnumerateValidItems()
+    local i = 0
+    return function() i = i + 1; if btns[i] then return i, btns[i] end end
+  end
+  BankFrame = shownFrame("BankFrame")
+  BankFrame.BankPanel = shownFrame()
+  local tabBtn = button(6, 3, true)
+  bagItems["6:3"] = "|Hitem:1002:0:|h"
+  BankFrame.BankPanel.itemButtonPool = { EnumerateActive = function()
+    local done = false
+    return function() if not done then done = true; return tabBtn, true end end
+  end }
+  local old = shownFrame("BankFrameItem1"); old.GetID = function() return 1 end
+  bagItems["-1:1"] = "|Hitem:1004:0:|h"
+  BA.Flush()
+  local function arrows()
+    local t = {}
+    for i = 1, 4 do t[i] = BA.Describe(btns[i]) or "-" end
+    t[5] = BA.Describe(tabBtn) or "-"
+    t[6] = BA.Describe(old) or "-"
+    return table.concat(t, " ")
+  end
+  realprint("bag arrows ->", arrows())
+  expect(HolyMathDB.PRIEST.tooltips.bagArrows == true, "bag arrows: on by default")
+  expect(arrows() == "up down - - up down", "bag arrows: up on an upgrade, down on a downgrade (bags, bank tab, old bank), none on what you wear or isn't gear")
+  expect(ns.ItemUpgrade("|Hitem:1002:0:|h") == 1 and ns.ItemUpgrade("|Hitem:1004:0:|h") == -1 and ns.ItemUpgrade("|Hitem:1001:0:|h") == 0,
+    "bag arrows: the item tooltip's verdict (Upgrade, Downgrade, equipped)")
+  local a = BA.active[btns[2]]
+  expect(a and a.tex and a.tex.texture and a.btn == btns[2], "bag arrows: a frame of ours over the button (the fake client has no atlas: the fallback)")
+  expect(a and a.border and #a.border == 4 and a.width == 16, "bag arrows: in a 16-pixel box with a border, as AHPrice's badges")
+  expect(a and a.glow and a.glow.shown and BA.active[btns[1]] and not BA.active[btns[1]].glow.shown,
+    "bag arrows: the down arrow has its second layer (not faded), the up arrow none")
+  local touched = false
+  for k in pairs(btns[2]) do if k ~= "scripts" and k ~= "events" and k ~= "lines" and k ~= "shown" and type(btns[2][k]) ~= "function" then touched = touched or k end end
+  expect(not touched, "bag arrows: nothing written onto the game's button (" .. tostring(touched) .. ")")
+  -- the tooltip says the same word
+  GameTooltip.lines = {}; GameTooltip.fpLink = nil; GameTooltip.fakeLink = "|Hitem:1004:0:|h"
+  postCalls[0](GameTooltip)
+  expect((GameTooltip.lines[1] or ""):find("Downgrade"), "bag arrows: the down arrow's item tooltip says Downgrade")
+  GameTooltip.lines = {}; GameTooltip.fpLink = nil
+  -- the bags closed: gone at once; open again: back
+  bags.shown = false; for i = 1, 4 do btns[i].shown = false end
+  BA.Tick(0)
+  expect(arrows() == "- - - - up down", "bag arrows: a closed bag's arrows go at once")
+  bags.shown = true; for i = 1, 4 do btns[i].shown = true end
+  BA.Flush()
+  expect(arrows() == "up down - - up down", "bag arrows: open again, back")
+  -- switched off in the window: gone; on again: back
+  HolyMathDB.PRIEST.tooltips.bagArrows = false
+  BA.Refresh()
+  expect(arrows() == "- - - - - -", "bag arrows: switched off, none")
+  HolyMathDB.PRIEST.tooltips.bagArrows = true
+  BA.Refresh(); BA.Flush()
+  expect(arrows() == "up down - - up down", "bag arrows: on again, back")
+  -- an item moved: the slot shows the new one's
+  bagItems["0:1"] = "|Hitem:1004:0:|h"
+  BA.Flush()
+  expect(arrows():sub(1, 4) == "down", "bag arrows: a slot follows what's in it")
+  -- your state changed (gear, buffs): worked out again, the arrows kept meanwhile
+  ns.MarkDirty()
+  BA.Tick(2)
+  expect(arrows():sub(1, 4) == "down", "bag arrows: kept while your state is worked out again")
+  BA.Flush()
+  expect(arrows() == "down down - - up down", "bag arrows: the same after your state changed")
+  printed = {}
+  SlashCmdList.HOLYMATH("bags")
+  local out = table.concat(printed, "\n")
+  expect(out:find("bag arrows: on; buttons found: bank panel 1, bank slots 1, combined bags 4") and out:find("bag 0 slot 2 |Hitem:1004:0:|h: should %-1, known %-1, shows down"),
+    "/hm bags: where the buttons are and each gear item's arrow")
+  local errs = {}
+  for k, e in pairs(ns.errors) do if k == "bagArrows" or k == "itemArrow" then errs[#errs + 1] = k .. ": " .. e.last end end
+  expect(#errs == 0, "bag arrows: no errors " .. table.concat(errs, "; "))
+  bagItems = {}
+  bags.shown = false; BankFrame.shown = false
+  BA.Tick(0)
+  ContainerFrameCombinedBags, BankFrame = nil, nil
 end
 
 -- numbers on your action bars: the spell tooltip's, on the buttons of the healing spells

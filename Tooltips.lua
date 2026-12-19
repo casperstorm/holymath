@@ -747,6 +747,25 @@ local function addItemLines(tt, link)
   if v.hasUse then tt:AddLine(GRAY .. "  Use or proc effect not counted|r") end
 end
 
+-- The item tooltip's verdict as a number, for the arrows on your bags (BagArrows.lua): 1 Upgrade,
+-- -1 Downgrade, 0 No change (or the item you wear); nil when the tooltip has no verdict (not gear
+-- for you, can't use it, no numbers yet). Same rules as addItemLines above.
+function ns.ItemUpgrade(link)
+  if not ns.enabled or type(link) ~= "string" then return nil end
+  local okEq, why = pcall(G.CannotEquip, link)
+  if not okEq then ns.LogError("cannotEquip", why); why = nil end
+  if why then return nil end
+  local ok, v = pcall(Verdict, link)
+  if not ok then ns.LogError("itemArrow", v); return nil end
+  if not v or #v.rows == 0 then return nil end
+  local isSame = v.same
+  for _, r in ipairs(v.rows) do if math.abs(r.d) >= 0.05 then isSame = false end end
+  if isSame then return 0 end
+  local d = v.enchant and v.enchant.total.d or v.rows[1].d
+  if d > 0.05 then return 1 elseif d < -0.05 then return -1 end
+  return 0
+end
+
 -- The game sizes a tooltip to its lines when it shows it. One already on screen that the
 -- game fills in again (an item it had to load first, such as one with a random enchantment)
 -- keeps the width it had, and the right-hand text of the lines added after (the number) is

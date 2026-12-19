@@ -22,8 +22,9 @@ end
 ns.ClassDefaults = ClassDefaults
 
 -- What the tooltips show (Stats tab of the window): the item line at all,
--- the change in healing per second, the change in %, and the spell line.
-local TOOLTIP_DEFAULTS = { items = true, itemNumber = true, itemPercent = true, spells = true }
+-- the change in healing per second, the change in %, and the spell line; and the
+-- upgrade arrows on your bags and bank (BagArrows.lua).
+local TOOLTIP_DEFAULTS = { items = true, itemNumber = true, itemPercent = true, spells = true, bagArrows = true }
 function ns.TooltipDefaults()
   local d = {}
   for k, v in pairs(TOOLTIP_DEFAULTS) do d[k] = v end
@@ -52,6 +53,7 @@ function ns.MarkDirty()
   dirty = true
   if ns.Profiles then ns.Profiles.Sync() end   -- auto-save into the loaded profile
   if ns.ActionBars then ns.ActionBars.StateChanged() end   -- the numbers on your action bars follow
+  if ns.BagArrows then ns.BagArrows.StateChanged() end     -- and the arrows on your bags
 end
 
 -- How many of your own values (Math tab) are in use.
@@ -841,6 +843,10 @@ SlashCmdList.HOLYMATH = function(msg)
   elseif cmd == "show" or cmd == "recalc" then Summary()
   elseif cmd == "check" then Check()
   elseif cmd == "dump" then Dump()
+  elseif cmd == "bags" then
+    -- a new file in the .toc loads only after a full restart of the game, not /reload
+    if not ns.BagArrows then return say("the bag arrows aren't loaded: quit and start the game again (a /reload doesn't load a new file).") end
+    ns.BagArrows.Report(say)
   elseif cmd == "set" then Set(rest)
   elseif cmd == "profile" or cmd == "profiles" then
     -- /hm profile <name> loads one (for a macro); /hm profile lists them
@@ -870,7 +876,7 @@ SlashCmdList.HOLYMATH = function(msg)
     ns.MarkDirty()
     if ns.Options and ns.Options.frame and ns.Options.frame:IsShown() then ns.Options.Changed(true) end
     say("%d value(s) you typed on the Math tab are back to the game's.", n)
-  else say("/hm (options window) | /hm show (summary in chat) | /hm check | /hm dump | /hm set ... | /hm profile [name] | /hm minimap | /hm reset (your Math tab values)") end
+  else say("/hm (options window) | /hm show (summary in chat) | /hm check | /hm dump | /hm set ... | /hm profile [name] | /hm minimap | /hm bags | /hm reset (your Math tab values)") end
 end
 
 ---------------------------------------------------------------------------
@@ -915,6 +921,9 @@ f:SetScript("OnEvent", function(self, event, unit)
     -- numbers on your action bars (ActionBars.lua)
     local okA, errA = pcall(ns.ActionBars.Init)
     if not okA then ns.LogError("actionBars", errA) end
+    -- upgrade arrows on the items in your bags and bank (BagArrows.lua)
+    local okB, errB = pcall(ns.BagArrows.Init)
+    if not okB then ns.LogError("bagArrows", errB) end
     -- Read your stats once, out of combat, a little after login: in combat the game
     -- won't give them out, so that read is what the window and tooltips use if
     -- you first look in a fight (it updates when the fight ends)

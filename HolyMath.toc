@@ -24,6 +24,7 @@ Models\PaladinMath.lua
 Game.lua
 Tooltips.lua
 ActionBars.lua
+BagArrows.lua
 Core.lua
 Options.lua
 Consumables.lua

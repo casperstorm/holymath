@@ -1393,6 +1393,12 @@ local function TooltipSettings(p, x, y)
     "Hold Shift for the math: base heal + coefficient x healing power, talents, crits and your overheal, " ..
     "then every rank side by side.\n\nThe game's own spell tooltip can leave out downranking (in dungeons " ..
     "especially), so a downranked rank says what it really heals.", "spells")
+  Check(p, "tipBagArrows", x, y - 120, "Show upgrade arrows in your bags and bank",
+    "A green arrow on the icon of each item in your bags and bank that its tooltip calls an upgrade, and a " ..
+    "red one pointing down on a downgrade. Same number as the tooltip: nothing on items that aren't gear " ..
+    "for you, that you can't use, or that change nothing.",
+    function() return tips().bagArrows ~= false end,
+    function(v) tips().bagArrows = v; if ns.BagArrows then ns.BagArrows.Refresh() end end)
 end
 
 -- Action bars, in a panel of their own: the numbers on your action buttons (ActionBars.lua),
@@ -1864,11 +1870,11 @@ local function Build()
   -- the panels beside the window: potions, and tooltips with the minimap button
   local potions = O.Panel(frame, "potions", "Potions", COL_W + 28, 300)
   PotionSettings(potions, 14, -30)
-  local tips = O.Panel(frame, "tooltips", "Tooltips and minimap", COL_W + 28, 220)
+  local tips = O.Panel(frame, "tooltips", "Tooltips and minimap", COL_W + 28, 244)
   TooltipSettings(tips, 14, -30)
   local barPanel = O.Panel(frame, "actionBars", "Action bars", COL_W + 28, 236)
   ActionBarSettings(barPanel, 14, -30)
-  Check(tips, "minimap", 14, -164, "Show the minimap button",
+  Check(tips, "minimap", 14, -188, "Show the minimap button",
     "A small Holy Math button on the edge of the minimap: click opens this window, right-click opens it at " ..
     "the Consumables tab, drag moves it. /hm minimap does the same as this switch.",
     function() return ns.Minimap and ns.Minimap.Shown() end,
@@ -1880,6 +1886,7 @@ local function Build()
     db().settings, db().rotation, db().tooltips = d.settings, d.rotation, ns.TooltipDefaults()
     db().actionBars = ns.ActionBarDefaults()
     if ns.ActionBars then ns.ActionBars.Refresh() end
+    if ns.BagArrows then ns.BagArrows.Refresh() end
     O.Changed(true)
   end)
   def:SetPoint("BOTTOMLEFT", MARGIN - 4, 14)
