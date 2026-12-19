@@ -272,8 +272,11 @@ for e in d["enchants"]:
         for x in e.get("extraTypes") or []:
             if x in ENCHANT_ROW:
                 rows.append(ENCHANT_ROW[x])
+    # its spell: the one an enchanter casts (applySpellIds, Enchant Gloves - Minor Haste 13948), whose icon
+    # and enchant: link the game shows; spellId is the effect's own (13928: no icon, no tooltip)
+    spell = (e.get("applySpellIds") or [0])[0] or e.get("spellId") or 0
     for r in rows:
-        enchants.append(dict(id=e["effectId"], item=e.get("itemId") or 0, spell=e.get("spellId") or 0, name=e["name"],
+        enchants.append(dict(id=e["effectId"], item=e.get("itemId") or 0, spell=spell, name=e["name"],
                              row=r, stats=dict(st), proc=proc, cls=cls))
 # the same effect under two names in one row (Enchant Bracer - Spirit and Enchant Boots - Spirit are
 # one effect, 851): once; names alike for different effects (the three Lesser Arcane Amalgamations) say
@@ -353,7 +356,7 @@ w("  -- by the stat, every rank's spell id")
 w("  raidBuffs = { %s }," % ", ".join("%s = { %s }" % (k, ", ".join(str(i) for i in raid_buffs[k]))
                                      for k in sorted(raid_buffs)))
 w("  -- enchants: the slot rows, in order, then each: enchant (effect) id, the item that teaches or puts it on")
-w("  -- (0: none), its spell, name, row, healing, intellect, spirit, MP5, spell crit %, maximum mana, spell")
+w("  -- (0: none), the spell that puts it on, name, row, healing, intellect, spirit, MP5, spell crit %, maximum mana, spell")
 w("  -- haste %, its proc")
 w("  -- (\"insight\", \"revelation\" or \"\"), 1 when another of its row beats it in every stat, and who can use it")
 w("  enchantRows = { %s }," % ", ".join(lua(r) for r in ENCHANT_ROWS))

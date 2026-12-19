@@ -1,5 +1,9 @@
 # Holy Math
 
+## 2.11.1
+
+- **Enchants without a formula item show their own icon and tooltip.** Enchant Gloves - Minor Haste showed a placeholder icon and no tooltip on the Enchants tab, because Holy Math linked the enchant's effect, not the spell an enchanter casts. The same went for the trainer enchants such as Enchant Chest - Superior Intellect, and their Wowhead links. Now they use the enchanter's spell.
+
 ## 2.11.0
 
 - **Arrows on bag and bank items.** A green arrow on an item that is an upgrade, a red one pointing down on a downgrade, by the same number as the item tooltip. Switch them off under **Tooltips and minimap...** on the Stats tab. `/hm bags` lists what it found.

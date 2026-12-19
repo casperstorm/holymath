@@ -2094,6 +2094,9 @@ do
   local mh = ench("Enchant Gloves - Minor Haste", "hands")
   ok("Minor Haste: on the hands row, +1% haste, listed", mh and mh.stats.haste == 1 and not mh.hidden
     and next(mh.stats, next(mh.stats)) == nil)
+  -- no formula item: its icon, tooltip and link come from its spell, the one an enchanter casts
+  -- (13948), not the effect's own (13928: the game's placeholder icon and no tooltip)
+  ok("Minor Haste: its spell is the enchanter's (13948)", mh and mh.item == 0 and mh.spell == 13948)
   do
     local sh = E.copy(sin)
     sh.gear.haste = 1                                   -- the enchant's 1%, in your stats as the game has it
