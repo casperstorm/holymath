@@ -1430,6 +1430,254 @@ do
     math.abs(up - down) <= 0.1 * down)
 end
 
+-- Real fights (19 Dec 2026): the maintainer's 8 Hyjal kills (17 Dec log) had him casting about 72% of
+-- the time (1.5 s global cooldown in raids) and ending at 35% mana on average, with Blessing of Wisdom (36 every 5 s) and Mana Spring
+-- (10 every 2 s) ticking, which the game's regen leaves out. Casting in a share of the fight, a
+-- playstyle that ran dry at 100% stops being mana-bound: mana stats fall to nothing, healing keeps its worth.
+do
+  local function ok(label, cond) near(label, cond and 1 or 0, 1) end
+  local set = { fightLength = 180, manaTidesInGroup = 1, blessingOfWisdom = true, manaSpring = true }
+  local parts = {}
+  for _, p in ipairs(E.RaidManaParts(set, 1)) do parts[p.key] = p.mana end
+  near("Blessing of Wisdom: 36 every 5 s for 180 s", parts.blessing, 36 * 36)
+  near("Mana Spring: 10 every 2 s, less Mana Tide's 12 s, 70% of its ticks", parts.manaSpring, (180 - 12) / 2 * 10 * 0.7)
+  near("no setting (the sheet): all of the fight", E.ActiveShare({}), 1)
+  near("a share: kept between 5% and 100%", E.ActiveShare({ activeShare = 2 }) + E.ActiveShare({ activeShare = 0 }), 1.05)
+  local inp = E.copy(E.DEFAULTS)
+  inp.settings.rules = E.RULES; inp.settings.known = nil; inp.settings.fightLength = 180
+  inp.settings.potions = { { key = "majorMana", n = E.POTION_ALL } }
+  local st = E.Derive(inp)
+  st.mp5 = st.mp5 - 65               -- the sheet's Blessing (40) and Mana Spring (25) out: as the game reads you
+  local t = E.Talents(inp.talents, inp.settings.rules)
+  local dry = E.Rotation("ghFill", st, t, inp.settings)
+  ok(string.format("Greater Heal filler, all of the fight: runs dry (%.0f s idle)", dry.pauseTime), dry.pauseTime > 10)
+  local before = E.ManaBudget(st, t, inp.settings)
+  inp.settings.blessingOfWisdom, inp.settings.manaSpring = true, true
+  near("their mana in the budget", E.ManaBudget(st, t, inp.settings) - before, 36 * 36 + (180 - 12) / 2 * 10 * 0.7, 1e-9)
+  inp.settings.activeShare = 0.5
+  local half = E.Rotation("ghFill", st, t, inp.settings)
+  local w = E.Weights("ghFill", st, inp)
+  ok(string.format("casting half the fight: no longer mana-bound (%.1f s idle), MP5 worth nothing (%.3f), healing still (%.3f)",
+    half.pauseTime, w.mp5, w.healing), half.pauseTime < 1e-6 and math.abs(w.mp5) < 1e-6 and w.healing > 0.05)
+
+  -- A mix of fights (E.FightMix): shorter and busier, yours, 3x as long with less to heal; a stat's
+  -- worth is the average, so a mana stat worth something in one of them is worth a third of that
+  inp.settings.activeShare = 0.75
+  inp.settings.adaptive = true      -- (nine fights come with the plan; without it three)
+  local wasAdaptive = E.ADAPTIVE; E.ADAPTIVE = true   -- (the plan is off in the game for now: tested anyway)
+  local one = E.Weights("ghFill", st, inp)
+  inp.settings.statMix = true
+  local fights, yours = E.FightMix(inp.settings)
+  near("mix: 9 fights", #fights, 9)
+  local lenSum, shareSum, wSum = 0, 0, 0
+  for _, f in ipairs(fights) do lenSum, shareSum, wSum = lenSum + f.fightLength, shareSum + E.ActiveShare(f), wSum + f.mixWeight end
+  near("... 135 s, 180 s, 540 s at 85%, 75%, 65%, each also 7.5 points either side", lenSum + 100 * shareSum,
+    3 * (135 + 180 + 540) + 3 * (85 + 75 + 65), 1e-9)
+  near("... weights 1, 2, 1 each", wSum, 12)
+  near("... yours is the middle one, as set", fights[yours].fightLength + E.ActiveShare(fights[yours]), 180.75, 1e-9)
+  local mixed = E.Weights("ghFill", st, inp)
+  local avg = 0
+  for _, m in ipairs(mixed.mix) do avg = avg + m.mp5 * m.weight / wSum end
+  near("... MP5's worth is the fights' weighted average", mixed.mp5, avg, 1e-9)
+  near("... your own fight in it is the one alone", mixed.mix[yours].mp5, one.mp5, 1e-9)
+  near("... HPS stays your fight's", mixed.base.ehps, one.base.ehps, 1e-9)
+  local d, pct = E.Compare("ghFill", st, inp, { mp5 = 10 })
+  near("... an item: about the same average (Compare can pick other ranks)", d, 10 * mixed.mp5, 0.1)
+  near("... its % of your own fight's HPS", pct, d / one.base.ehps, 1e-9)
+  inp.settings.adaptive = nil
+  near("... without the plan (the paladin model): 3 fights", #E.FightMix(inp.settings), 3)
+  E.ADAPTIVE = wasAdaptive
+  inp.settings.statMix = nil
+
+  -- Penance as people cast it (E.CooldownUse): 0.75 of its cooldowns while there's something to heal
+  near("Penance use: none set = every cooldown", E.CooldownUse("PENANCE", {}), 1)
+  near("Penance use: 0.75", E.CooldownUse("PENANCE", { penanceUse = 0.75 }), 0.75)
+  near("other spells: every cooldown", E.CooldownUse("POM", { penanceUse = 0.75 }), 1)
+
+  -- Overheal by raid size, and saved old defaults moving to a 20-man's
+  ok("raid sizes 5, 10, 20, 40 each have every spell's overheal", (function()
+    for _, n in ipairs(E.RAID_SIZES) do
+      for k in pairs(E.DEFAULTS.settings.overheal) do if type(E.RAID_OVERHEAL[n][k]) ~= "number" then return false end end
+    end
+    return true end)())
+  local old = { overheal = E.copy(E.DEFAULTS.settings.overheal), defaultsV3 = true, shieldWasteV2 = true, potions = {} }
+  E.MigrateSettings(old)
+  near("saved old overheal -> a 20-man's (shields)", old.overheal.PWS, E.RAID_OVERHEAL[20].PWS)
+  local mine = { overheal = E.copy(E.DEFAULTS.settings.overheal), defaultsV3 = true, shieldWasteV2 = true, potions = {} }
+  mine.overheal.RENEW = 0.4
+  E.MigrateSettings(mine)
+  near("overheal you set yourself stays", mine.overheal.RENEW + mine.overheal.PWS, 0.4 + E.DEFAULTS.settings.overheal.PWS)
+end
+
+-- Steadier stat values (Fable's review of the swings, 19 Dec 2026), on a Discipline priest like the
+-- maintainer's (31/20, Penance + raid shields, the 17 Dec dump's stats as a raid has them)
+do
+  local function ok(label, cond) near(label, cond and 1 or 0, 1) end
+  local inp = { level = 60, consumables = {}, buffs = { kings = false, shadowSpirit = false }, race = { troll = true },
+    talents = { spiritualGuidance = 0, renewedHope = 5, improvedPWS = 3, innerFocus = 1, holyBinding = 1, prayerOfMending = 0,
+      divineFury = 5, litanyOfLight = 0, meditation = 3, soulWarding = 1, holySpecialization = 5, mentalStrength = 5,
+      improvedHealing = 3, inspiration = 3, improvedRenew = 0, penance = 1, spiritualHealing = 0, divineAegis = 3,
+      twinDisciplines = 5, mentalAgility = 3, powerInfusion = 1 },
+    settings = { fightLength = 180, pullEvery = 600, includeInspiration = true, manaTidesInGroup = 1, pomHits = 3,
+      defaultsV3 = true, imperfectPlay = 0.8, groupHits = 5, tankRawDTPS = 1200, tankArmor = 6000,
+      inspirationIntoTank = 0.8, shieldWasteV2 = true, innervate = false, litanyAlternation = 0.5,
+      potions = { { key = "majorMana", n = E.POTION_ALL } }, overheal = E.copy(E.RAID_OVERHEAL[20]),
+      activeShare = 0.75, blessingOfWisdom = true, manaSpring = true, penanceUse = 0.75, statMix = true,
+      known = { HEAL = 4, PENANCE = 4, POH = 4, GH = 4, RENEW = 9, FLASH = 7, LESSER = 3, PWS = 10 } } }
+  local st = { manaPool = 5892, haste = 0, spelldamage = 256, int = 315, level = 60, spirit = 312, critMulti = 1.5,
+    healing = 518, crit = 0.27, combatRegen = 110, oocRegen = 220, mp5 = 85, healingFromSpirit = 0 }
+  local t = E.Talents(inp.talents)
+  local set = inp.settings
+  local function run(over)
+    local s = E.copy(set)
+    for k, v in pairs(over or {}) do s[k] = v end
+    return E.Rotation("penRaid", st, t, s), s
+  end
+  -- balanced filler: shields and Greater Heals split so mana and time run out together
+  local plain = run({ activeShare = 0.65 })
+  local bal = run({ activeShare = 0.65, balanceFill = true })
+  ok(string.format("balanced: heals at least as much (%.1f vs %.1f HPS)", bal.ehps, plain.ehps), bal.ehps >= plain.ehps - 1e-6)
+  ok(string.format("... and ends with little mana and no idle time (%.0f mana, %.1f s)", bal.manaLeft, bal.pauseTime),
+    bal.manaLeft < 50 and bal.pauseTime < 1)
+  -- MP5 worth something, and no tenfold jumps, as the share moves 55% to 85%
+  local function mp5At(share)
+    local s = E.copy(set); s.activeShare, s.balanceFill, s.smoothCounts, s.hasteWorth = share, true, true, 0.6
+    s.adaptive = true
+    local w = E.Weights("penRaid", st, { level = 60, consumables = {}, buffs = inp.buffs, race = inp.race, talents = inp.talents, settings = s })
+    return w.mp5, w.haste
+  end
+  local lo, hi, hlo, hhi = math.huge, 0, math.huge, 0
+  for share = 0.55, 0.851, 0.05 do
+    local m, h = mp5At(share)
+    lo, hi, hlo, hhi = math.min(lo, m), math.max(hi, m), math.min(hlo, h), math.max(hhi, h)
+  end
+  ok(string.format("the plan, 55%% to 85%%: MP5 %.2f to %.2f HPS a point, haste %.2f to %.2f per 1%% (within 3x)", lo, hi, hlo, hhi),
+    lo > 0.2 and hi < 3 * lo and hlo > 0 and hhi < 3 * hlo)
+  -- expected uses: 181 s isn't a whole Power Infusion, Inner Focus and potion more than 180 s
+  local a, b = run({ smoothCounts = true }), run({ smoothCounts = true, fightLength = 181 })
+  ok(string.format("expected uses: 180 s %.1f HPS, 181 s %.1f (within 1%%)", a.ehps, b.ehps), math.abs(b.ehps / a.ehps - 1) < 0.01)
+  local a0, b0 = run(), run({ fightLength = 181 })
+  ok(string.format("... whole uses jump there (%.1f -> %.1f)", a0.ehps, b0.ehps), b0.ehps / a0.ehps - 1 > 0.02)
+  -- haste's extra casts at 60%: busy time shrinks as you get faster
+  local hs = E.WithHaste({ activeShare = 0.75, hasteWorth = 0.6 }, { haste = 0 }, 0.01)
+  local function busy(s) return E.ActiveShare(s) * (s.busyScale or 1) end
+  near("haste worth 60%: +1% haste leaves 0.6% more casts", 1.01 * busy(hs) / 0.75, 1.006, 1e-3)
+  near("... without the setting, all of them", busy(E.WithHaste({ activeShare = 0.75 }, { haste = 0 }, 0.01)), 0.75)
+end
+
+-- The plan (settings.adaptive, Fable's method review 19 Dec 2026): how many casts of each block and
+-- which ranks is what heals most with the fight's mana and time, so stat values move smoothly
+do
+  local wasAdaptive = E.ADAPTIVE; E.ADAPTIVE = true   -- (the plan is off in the game for now: tested anyway)
+  local function ok(label, cond) near(label, cond and 1 or 0, 1) end
+  local talents = { spiritualGuidance = 0, renewedHope = 5, improvedPWS = 3, innerFocus = 1, holyBinding = 1, prayerOfMending = 0,
+      divineFury = 5, litanyOfLight = 0, meditation = 3, soulWarding = 1, holySpecialization = 5, mentalStrength = 5,
+      improvedHealing = 3, inspiration = 3, improvedRenew = 0, penance = 1, spiritualHealing = 0, divineAegis = 3,
+      twinDisciplines = 5, mentalAgility = 3, powerInfusion = 1 }
+  local base = { fightLength = 180, pullEvery = 600, includeInspiration = true, manaTidesInGroup = 1, pomHits = 3,
+      defaultsV3 = true, imperfectPlay = 0.8, groupHits = 5, tankRawDTPS = 1200, tankArmor = 6000,
+      inspirationIntoTank = 0.8, shieldWasteV2 = true, innervate = false, litanyAlternation = 0.5,
+      potions = { { key = "majorMana", n = E.POTION_ALL } }, overheal = E.copy(E.RAID_OVERHEAL[20]),
+      activeShare = 0.75, blessingOfWisdom = true, manaSpring = true, penanceUse = 0.75, statMix = true,
+      smoothCounts = true, hasteWorth = 0.6, adaptive = true,
+      known = { HEAL = 4, PENANCE = 4, POH = 4, GH = 4, RENEW = 9, FLASH = 7, LESSER = 3, PWS = 10 } }
+  local st = { manaPool = 5892, haste = 0, spelldamage = 256, int = 315, level = 60, spirit = 312, critMulti = 1.5,
+    healing = 518, crit = 0.27, combatRegen = 110, oocRegen = 220, mp5 = 85, healingFromSpirit = 0 }
+  local t = E.Talents(talents)
+  local function input(over)
+    local s = E.copy(base)
+    for k, v in pairs(over or {}) do if v == false then s[k] = nil else s[k] = v end end
+    return { level = 60, consumables = {}, buffs = { kings = false, shadowSpirit = false }, race = { troll = true },
+             talents = talents, settings = s }
+  end
+  -- never below the list it replaces (the same blocks, run in order)
+  local worst, at = math.huge, ""
+  for _, rot in ipairs({ "penRaid", "penParty" }) do
+    for _, sh in ipairs({ 0.55, 0.75, 0.95 }) do
+      local a = E.Rotation(rot, st, t, input({ activeShare = sh }).settings)
+      local l = E.Rotation(rot, st, t, input({ activeShare = sh, adaptive = false, balanceFill = true }).settings)
+      if a.ehps / l.ehps < worst then worst, at = a.ehps / l.ehps, string.format("%s %.0f%%", rot, sh * 100) end
+    end
+  end
+  ok(string.format("plan: never more than 0.5%% below the list (worst %.2f%%, %s)", (worst - 1) * 100, at), worst > 0.995)
+  -- no stat worth less than nothing, at any busy share or fight length
+  local neg = {}
+  local mp5s = {}
+  for _, sh in ipairs({ 0.45, 0.55, 0.65, 0.75, 0.85, 0.95 }) do
+    local w = E.Weights("penParty", st, input({ activeShare = sh }))
+    for _, k in ipairs(E.WEIGHT_STATS) do if w[k] < -1e-6 then neg[#neg + 1] = string.format("%s %.3f at %.0f%%", k, w[k], sh * 100) end end
+    mp5s[#mp5s + 1] = w.mp5
+  end
+  for _, fl in ipairs({ 90, 300, 600 }) do
+    local w = E.Weights("penRaid", st, input({ fightLength = fl }))
+    for _, k in ipairs(E.WEIGHT_STATS) do if w[k] < -1e-6 then neg[#neg + 1] = string.format("%s %.3f at %d s", k, w[k], fl) end end
+  end
+  ok("plan: no stat worth less than nothing, 45% to 95% busy, 90 to 600 s (" .. table.concat(neg, "; ") .. ")", #neg == 0)
+  -- busier: MP5 worth at least as much (HPS a point; the ratio to healing power moves with it)
+  local down = 0
+  for i = 2, #mp5s do down = math.max(down, 1 - mp5s[i] / mp5s[i - 1]) end
+  ok(string.format("plan: MP5 worth more the busier the fight (%.3f to %.3f HPS a point, largest dip %.1f%%)",
+    mp5s[1], mp5s[#mp5s], down * 100), down < 0.05 and mp5s[#mp5s] > mp5s[1])
+  -- the Stats tab and an item's comparison agree
+  local inp = input()
+  local w = E.Weights("penRaid", st, inp)
+  local d = E.Compare("penRaid", st, inp, { mp5 = 10 })
+  near("plan: +10 MP5 compared = 10 x MP5's stat value", d / 10, w.mp5, 0.02 * w.mp5)
+  -- what one more mana heals (the plan's dual value) is what +10 MP5 does, in a fight that runs dry
+  local one = input({ statMix = false, activeShare = 0.9 })
+  local r = E.Rotation("penRaid", st, t, one.settings)
+  local w1 = E.Weights("penRaid", st, one)
+  ok(string.format("plan: 1 more mana heals %.2f more = %.3f HPS a point of MP5 (the +10 MP5 run: %.3f)",
+    r.manaValue or -1, (r.manaValue or 0) * 180 / 5 / 180, w1.mp5),
+    r.manaValue and math.abs((r.manaValue * 180 / 5 / 180) / w1.mp5 - 1) < 0.1)
+  -- "Best for you": one plan over every spell, never below a built-in
+  local use = {}
+  for _, k in ipairs(E.BUILD_SPELLS) do use[k] = true end
+  local b = E.BuildPlaystyle(use, st, inp)
+  local top = 0
+  for _, res in pairs(E.BuiltinResults(st, t, inp.settings)) do top = math.max(top, res.ehps) end
+  -- the blocks it keeps: those any fight of the mix uses, so its stat values are the widest plan's
+  local function wideDef(set)
+    local steps = { { spell = "PENANCE", how = "cd", tank = true }, { spell = "PWS", how = "cd", tank = true },
+                    { spell = "PWS", how = "cd" }, { spell = "RENEW", how = "up", tank = true } }
+    for _, k in ipairs({ "HEAL", "FLASH", "LESSER", "POH", "NOVA", "RENEW" }) do
+      steps[#steps + 1] = { spell = k, how = "sec", n = 1.5, free = true, tank = not ({ RENEW = 1, POH = 1, NOVA = 1 })[k] or nil }
+    end
+    steps[#steps + 1] = { spell = "GH", how = "fill", tank = true }
+    return { steps = steps, rh = true }
+  end
+  for _, fl in ipairs({ 180, 360 }) do
+    local i2 = input({ fightLength = fl })
+    local bd = E.BuildPlaystyle(use, st, i2)
+    E.ROTATIONS.__b, E.ROTATIONS.__w = E.PlaystyleRotation(bd.def), E.RotationFromPlaystyle(wideDef(i2.settings))
+    local wb, ww = E.Weights("__b", st, i2), E.Weights("__w", st, i2)
+    near(string.format("plan, %d s: Best for you (%d blocks) has every spell's plan's MP5 value", fl, #bd.def.steps), wb.mp5, ww.mp5, 0.005 * ww.mp5)
+    near(string.format("... and haste's", fl), wb.haste, ww.haste, 0.005 * math.abs(ww.haste))
+    E.ROTATIONS.__b, E.ROTATIONS.__w = nil, nil
+  end
+  -- its blocks without a limit are the plan's: run as a list (no plan) they are left out, not cast all fight
+  do
+    local i2 = input({ fightLength = 360 })
+    local bd = E.BuildPlaystyle(use, st, i2)
+    E.ROTATIONS.__b = E.PlaystyleRotation(bd.def)
+    local plan = E.Rotation("__b", st, t, i2.settings)
+    local list = E.Rotation("__b", st, t, input({ fightLength = 360, adaptive = false }).settings)
+    ok(string.format("plan: Best for you as a list heals near the plan (%.1f vs %.1f HPS)", list.ehps, plan.ehps), list.ehps > 0.9 * plan.ehps)
+    local back = E.PlaystyleFromRotation(E.ROTATIONS.__b)
+    ok("... and reads back as blocks", back and #back.steps == #bd.def.steps)
+    local named
+    for _, d in ipairs(bd.def.steps) do if d.how == "fill" then named = d.spell end end
+    local cast = 0
+    for _, s in ipairs(plan.steps) do if s.key == named then cast = cast + s.casts + (s.pauseCasts or 0) end end
+    ok(string.format("... named after a filler it casts (%s: %.1f casts)", tostring(named), cast), cast > 0.01 or named == "GH")
+    E.ROTATIONS.__b = nil
+  end
+  ok(string.format("plan: Best for you (%s, %.1f HPS) at least any built-in (%.1f)", b and b.def.name or "none",
+    b and b.result.ehps or 0, top), b and b.result.ehps >= top - 1e-6 and #b.def.steps <= E.MAX_STEPS
+    and b.def.steps[#b.def.steps].how == "fill")
+  E.ADAPTIVE = wasAdaptive
+end
+
 print("-- Gear tab: the best gear for you at your level (Models/GearSolve.lua)")
 do
   E.SPELLS = E.copy(E.GAME_SPELLS)
@@ -2194,6 +2442,11 @@ print("-- Holy Paladin (Models/Paladin.lua): DoubleZug's \"Forever Paladin 1.0\"
 do
   local function ok(label, cond) near(label, cond and 1 or 0, 1) end
   local P = dofile("Models/Paladin.lua")
+  -- the plan is the priest model's: a paladin with settings.adaptive set (an old save) keeps three
+  -- fights and haste's extra casts at 60% (Fable's review of the plan, 19 Dec 2026)
+  ok("paladin: no plan (settings.adaptive does nothing)", not P.ADAPTIVE
+    and #P.FightMix({ statMix = true, adaptive = true, fightLength = 180, activeShare = 0.75 }) == 3
+    and math.abs(P.WithHaste({ activeShare = 0.75, hasteWorth = 0.6, adaptive = true }, { haste = 0 }, 0.01).activeShare - 0.75 * (1 / 1.01) ^ 0.4) < 1e-9)
   local pin = P.copy(P.DEFAULTS)
   pin.settings.rules = P.SHEET_RULES
   local pt = P.Talents(pin.talents, pin.settings.rules)
@@ -2307,125 +2560,6 @@ do
   local CR = dofile("Models/ConsumableRank.lua")
   local cr = CR.Rank({ E = P, D = C, S = { st = pst, input = gin, rotation = "flashFill" } })
   ok("paladin Consumables: every row ranked", cr and #cr.rows >= 6)
-end
-
--- The Math tab's What if (Models/WhatIf.lua): changes tried on your fight.
-do
-  local function ok(label, cond) near(label, cond and 1 or 0, 1) end
-  local function whatIf(cls)
-    local M = dofile("Models/" .. cls .. ".lua")
-    local WI = dofile("Models/WhatIf.lua")
-    local input = M.copy(M.DEFAULTS); input.settings.fightLength = 180
-    if cls == "Priest" then input.race = { troll = true } end
-    local st = M.Derive(input)
-    local use = {}
-    for _, k in ipairs(M.BUILD_SPELLS) do use[k] = true end
-    M.ROTATIONS[M.BEST] = M.RotationFromPlaystyle(M.BuildPlaystyle(use, st, input).def)
-    local S = { st = st, input = input, rotation = M.BEST, weights = M.Weights(M.BEST, st, input), info = { how = {}, client = {} } }
-    S.t = M.Talents(input.talents, input.settings.rules)
-    S.spells = M.SpellTable(st, S.t, input.settings)
-    return M, WI, S, input
-  end
-  for _, cls in ipairs({ "Priest", "Paladin" }) do
-    local M, WI, S, input = whatIf(cls)
-    -- a talent's rank moves the game's numbers as the model would read them with that rank
-    local worst, where = 0, ""
-    for key in pairs(M.TALENT_NAMES) do
-      for r = 0, WI.TalentMax(M, key) do
-        local st2 = WI.Apply(M, S, { { kind = "talent", key = key, rank = r } }, {})
-        local i2 = M.copy(input); i2.talents[key] = r
-        local d = M.Derive(i2)
-        for _, f in ipairs({ "healing", "int", "crit", "manaPool", "combatRegen", "spirit" }) do
-          local e = math.abs((st2[f] or 0) - (d[f] or 0))
-          if e > worst then worst, where = e, key .. " " .. r .. " " .. f end
-        end
-      end
-    end
-    ok(string.format("%s what-if: every talent rank moves your stats as the game would show them (worst %.2g %s)",
-      cls, worst, where), worst < 1e-6)
-    -- the base is your fight; the In order column adds up to the total
-    local talentKey = cls == "Priest" and "divineAegis" or "holyShock"
-    local lines = { { kind = "stat", stat = "int", n = 40 }, { kind = "talent", key = talentKey, rank = cls == "Priest" and 3 or 0 },
-                    { kind = "stat", stat = "mp5", n = 20 }, { kind = "stat", stat = "spirit", n = -40, off = true } }
-    local w = WI.Work(M, S, lines, {})
-    near(cls .. " what-if: no change is your fight", w.base.ehps, S.weights.base.ehps, 1e-9)
-    local sum = w.base.ehps
-    for _, l in ipairs(w.lines) do sum = sum + (l.dOrder or 0) end
-    ok(string.format("%s what-if: In order adds up (%.2f vs %.2f), a line ticked off counts nothing", cls, sum, w.total.ehps),
-      math.abs(sum - w.total.ehps) < 1e-9 and w.count == 3 and w.lines[4].d == nil)
-    near(cls .. " what-if: the first line on its own = in order", w.lines[1].d, w.lines[1].dOrder, 1e-9)
-    -- +10 intellect is what the stat weight says (same ranks: the weight keeps them)
-    local ten = WI.Work(M, S, { { kind = "stat", stat = "int", n = 10 } }, {})
-    near(cls .. " what-if: +10 intellect = 10x its stat weight", ten.lines[1].d, 10 * S.weights.int, 0.02 * math.abs(10 * S.weights.int) + 0.05)
-    -- run as the background job runs it (a coroutine that yields): the same numbers
-    local co = coroutine.create(function() return WI.Work(M, S, lines, {}, coroutine.yield) end)
-    local res, yields = nil, 0
-    while true do
-      local okr, r = coroutine.resume(co)
-      assert(okr, r)
-      if coroutine.status(co) == "dead" then res = r; break end
-      yields = yields + 1
-    end
-    ok(string.format("%s what-if: worked out in the background, the same (%d pauses)", cls, yields),
-      yields > 0 and math.abs(res.total.ehps - w.total.ehps) < 1e-9)
-    -- the sheet with no change: every number the same as yours
-    assert(loadfile("Models/" .. cls .. "Math.lua"))(nil, { Models = { [cls:upper()] = M } })
-    local rows = M.MathPage(S)
-    local same = WI.SheetValues(rows, M.MathPage(WI.State(M, S, w.base)))
-    local diff, n = {}, 0
-    for i, v in pairs(same) do n = n + 1; if v.change and v.change ~= "" then diff[#diff + 1] = rows[i][1] end end
-    ok(string.format("%s what-if: with no change the sheet's %d numbers are yours (%s)", cls, n, table.concat(diff, ", ")),
-      n > 30 and #diff == 0)
-    local S2 = WI.State(M, S, w.total)
-    local vals = WI.SheetValues(rows, M.MathPage(S2))
-    local hpsRow
-    for i, r in ipairs(rows) do if r[1] == "Healing per second" and vals[i] then hpsRow = vals[i] end end
-    ok(string.format("%s what-if: the sheet's HPS with the changes (%s, %s)", cls, hpsRow and hpsRow.value or "?",
-      hpsRow and hpsRow.change or "?"), hpsRow and tonumber(hpsRow.value) == math.floor(w.total.ehps + 0.5))
-    ok(cls .. " what-if: its playstyle isn't left among yours", M.ROTATIONS[WI.KEY] == nil)
-  end
-  -- a teaching talent: without Holy Shock there is no Holy Shock, with it there is
-  do
-    local M, WI, S = whatIf("Paladin")
-    S.input.settings.known = { HL = 9, FOL = 6, SHOCK = 1 }
-    local without = WI.Run(M, S, { { kind = "talent", key = "holyShock", rank = 0 } }, {})
-    ok("paladin what-if: without the Holy Shock talent the spell goes", without and without.input.settings.known.SHOCK == nil
-      and S.input.settings.known.SHOCK == 1)
-  end
-  -- a consumable: its stats in place of the one of its row you have on, as the Consumables tab counts it
-  do
-    local M, WI, S = whatIf("Priest")
-    local C = dofile("Models/ConsumableData.lua")
-    local CR = dofile("Models/ConsumableRank.lua")
-    local owl, mage
-    for _, it in ipairs(C.items) do
-      if it.name == "Greater Mageblood Elixir" then mage = it end
-      if it.name == "Lesser Mageblood Elixir" then owl = it end
-    end
-    local ctx = { D = C, active = { elixirMp5 = owl } }
-    local st = WI.Apply(M, S, { { kind = "item", id = mage.id } }, ctx)
-    near("priest what-if: Greater Mageblood over Lesser Mageblood is +14 MP5", st.mp5 - S.st.mp5, 14, 1e-9)
-    local st0 = WI.Apply(M, S, { { kind = "item", row = "elixirMp5" } }, ctx)
-    near("priest what-if: no MP5 elixir takes yours off (-6 MP5)", st0.mp5 - S.st.mp5, -6, 1e-9)
-    local w = WI.Work(M, S, { { kind = "item", id = mage.id } }, ctx)
-    local d = M.ConsumableCompare(S.rotation, S.st, S.input, CR.Diff(mage, ctx.active), S.weights.base)
-    near(string.format("priest what-if: a consumable is worth what the Consumables tab says (%.2f)", d), w.lines[1].d, d, 0.01 * math.abs(d) + 0.05)
-    ok("priest what-if: its words", WI.Label(M, { kind = "item", row = "elixirMp5" }, ctx, S) == "No mana elixir"
-      and WI.What(M, { kind = "item", id = mage.id }, ctx, S) == "+20 MP5, in place of your Lesser Mageblood Elixir")
-  end
-  -- the sheet's numbers read and their difference written in their own format
-  local WI = dofile("Models/WhatIf.lua")
-  local cases = { { "1,234", "1,301", "+67" }, { "18.8%", "17.9%", "-0.9%" }, { "24.5 s", "18.7 s", "-5.8 s" },
-                  { "x1.5", "x2", "+0.5" }, { "961", "961", "" }, { "Renew", "Heal", nil }, { "12%", "3 s", nil },
-                  { "2,113", "1,700", "-413" }, { "0.87", "0.86", "-0.01" } }
-  local bad = {}
-  for _, c in ipairs(cases) do
-    local got = WI.Change(c[1], c[2])
-    if got ~= c[3] then bad[#bad + 1] = c[1] .. " to " .. c[2] .. ": " .. tostring(got) end
-  end
-  ok("what-if: the change between two sheet numbers (" .. table.concat(bad, "; ") .. ")", #bad == 0)
-  ok("what-if: signs and labels", WI.Signed(-0.04, 1) == "0" and WI.Signed(2.5, 1) == "+2.5" and WI.Trim(40, 2) == "40"
-    and WI.Label({}, { kind = "stat", stat = "crit", n = 2 }) == "+2% crit")
 end
 
 print(string.format("\n%d passed, %d failed", passes, fails))

@@ -8,8 +8,8 @@
                    the user knowing it once tainted the Group Finder's menu
                    (ADDON_ACTION_BLOCKED on Search(), 20 Nov 2026).
        button      UIPanelButtonTemplate (Defaults, bottom left, as in the game's options)
-     Tabs: Stats (the fight, tooltips, the result; key "settings"), Consumables (Consumables.lua), Math (the What if
-     on top, WhatIfUI.lua; then Your spells). No playstyle to choose: Holy Math counts the best one for you
+     Tabs: Stats (the result and what each stat is worth; key "settings"), Math (Your spells, then
+     the sheet), Options (every setting: the playstyle, your fight, tooltips, action bars). No playstyle to choose: Holy Math counts the best one for you
      (Core.lua); the Stats tab says which.
      Profiles: a dropdown at the top right, on both tabs (ProfileControls).
        typing      InputBoxTemplate (the Math tab's cells)
@@ -47,8 +47,8 @@ local WIDTH = RIGHT + COL_W + MARGIN
 -- some of its tabs): its formulas need the room.
 local MATH_WIDTH = 880
 local HEIGHT = 560
-local SETTINGS_HEIGHT = 480       -- the Stats tab: its controls, the table, the line under it, Defaults
-local CONS_HEIGHT = 547 - 2 * 44   -- the Consumables tab: two columns of 6 rows
+local SETTINGS_HEIGHT = 552       -- the Stats tab: Playstyle, the result, the table, the line under it, your fight
+local OPTIONS_HEIGHT = 370        -- the Options tab: tooltips, items, minimap, action bars, Defaults
 local TOP, ROW, ROW_H = -66, 30, 28
 
 local function db() return ns.db end
@@ -217,7 +217,7 @@ function O.PlaystyleLine(d)
   return name .. " " .. E.HowText(d) .. tank
 end
 
--- Counts you as: the playstyle Holy Math counts your healing with, in words on hover.
+-- Playstyle (the old "Counts you as"): the playstyle Holy Math counts your healing with, in words on hover.
 local function countsHelp()
   local S = ns.State and ns.State()
   local r = S and E.ROTATIONS[S.rotation]
@@ -229,7 +229,7 @@ local function countsHelp()
   lines[#lines + 1] = "It's how the numbers are worked out, not how you have to play. Ranks are the ones that heal most."
   return table.concat(lines, "\n")
 end
--- Counts you as  [ Best for you: Renew filler  v ]   the game's dropdown: the best
+-- Playstyle  [ Best for you: Renew filler  v ]   the game's dropdown: the best
 -- for you (the default), or one of the built-ins. Never edited; without the
 -- game's dropdown, a button that steps through them.
 local function playstyleKeys()
@@ -280,12 +280,12 @@ function O.PlaystyleLabel(key)
   return O.PlaystyleName(key) .. (hps and string.format(" (%.0f)", hps) or "")
 end
 local function CountsAs(parent, x, y, w)
-  local label = Label(parent, "Counts you as", "GameFontNormal", x, y - 6)
+  local label = Label(parent, "Playstyle", "GameFontNormal", x, y - 6)
   local lhit = CreateFrame("Frame", nil, parent)
   lhit:SetPoint("TOPLEFT", x, y)
   lhit:SetSize(100, 22)
   lhit:EnableMouse(true)
-  Tip(lhit, "Counts you as", countsHelp)
+  Tip(lhit, "Playstyle", countsHelp)
   local function current()
     local k = db().rotation
     return (k == E.BEST or E.BUILTIN_ROTATIONS[k]) and k or E.BEST
@@ -304,10 +304,16 @@ local function CountsAs(parent, x, y, w)
           radio:SetTooltip(function(tooltip)
             tooltip:SetText(O.PlaystyleName(k), 1, 1, 1)
             local r = E.ROTATIONS[k]
-            tooltip:AddLine(k == E.BEST and "The best way to use the spells you know, with your gear, talents and " ..
-              "these settings. Worked out again when they change." or (r and r.help or ""), nil, nil, nil, true)
+            local set = ns.db and ns.db.settings or {}
+            tooltip:AddLine(k == E.BEST and (set.adaptive and
+              "One plan over every spell you know: each as often as it can go at most, and how many of each, at which " ..
+              "rank, is what heals most with your fight's mana and time. Worked out again when your gear, talents or " ..
+              "settings change." or "The best way to use the spells you know, with your gear, talents and " ..
+              "these settings. Worked out again when they change.") or (r and r.help or ""), nil, nil, nil, true)
             local hps = O.PlaystyleHPS(k)
             if hps then tooltip:AddLine(string.format("Heals %.0f per second (after overheal) with your stats now.", hps), 1, 0.82, 0, true) end
+            -- the plan's blocks, as the Best playstyle has them now
+            if k == E.BEST and set.adaptive and r and r.help then tooltip:AddLine(r.help, 0.8, 0.8, 0.8, true) end
           end)
         end
         if i == 1 and root.CreateDivider then root:CreateDivider() end
@@ -329,7 +335,7 @@ local function CountsAs(parent, x, y, w)
       if dd.label then dd.label:SetText(t) else dd:SetText(t) end
     end
   end
-  Tip(dd, "Counts you as", countsHelp)
+  Tip(dd, "Playstyle", countsHelp)
   O.controls.rot = dd
   return label
 end
@@ -385,18 +391,18 @@ local function Cell(parent, x, y, w, justify, font)
   return fs
 end
 
-local TABS = { { key = "settings", text = "Stats" }, { key = "enchants", text = "Enchants" },
-               { key = "consumables", text = "Consumables" }, { key = "math", text = "Math" } }
+local TABS = { { key = "settings", text = "Stats" }, { key = "math", text = "Math" },
+               { key = "options", text = "Options" } }
 
 function O.ShowTab(key)
+  if key == "consumables" or key == "enchants" then key = "options" end   -- tabs that are gone (2.12.0)
   O.tab = key
-  if O.frame and O.frame.SetWidth then O.frame:SetWidth(MATH_WIDTH) end   -- every tab as wide (Stats as Consumables and Math)
+  if O.frame and O.frame.SetWidth then O.frame:SetWidth(MATH_WIDTH) end   -- every tab as wide
   if O.frame and O.frame.SetHeight then
-    O.frame:SetHeight((key == "consumables" or key == "enchants") and (O.ConsHeight and O.ConsHeight() or CONS_HEIGHT)
-      or key == "settings" and SETTINGS_HEIGHT or HEIGHT)
+    O.frame:SetHeight(key == "settings" and SETTINGS_HEIGHT or key == "options" and OPTIONS_HEIGHT or HEIGHT)
   end
   for _, f in pairs(O.panels or {}) do f:Hide() end
-  -- Enchants and Consumables share a pane: hide every other pane, then show this tab's
+  -- hide every other pane, then show this tab's
   for _, t in ipairs(TABS) do if t.key ~= key then O.panes[t.key]:Hide() end end
   for i, t in ipairs(TABS) do
     local pane, tab = O.panes[t.key], O.tabs[i]
@@ -487,11 +493,6 @@ local MATH_COLS = {   -- title, x, width, justify; then the revert icon
   { "Item", 0, 176, "LEFT" }, { "Formula", 176, 520, "LEFT" }, { "Value", 696, 90, "RIGHT" },
 }
 local REVERT_X = 790
--- With a What if (any change in its list): your value, the what-if's and the difference.
-local WI_COLS = {
-  { "Item", 0, 176, "LEFT" }, { "Formula", 176, 340, "LEFT" }, { "Now", 516, 90, "RIGHT" },
-  { "What if", 606, 90, "RIGHT" }, { "Change", 696, 90, "RIGHT" },
-}
 -- Your spells (the sheet's first section) splits the Formula column into its own
 -- columns; a spell's overheal sits in the Value column, as a setting.
 local SPELL_COLS = {   -- title, x, width, justify, help
@@ -605,14 +606,14 @@ local function MathRow(i)
   row.hline = Flat(row, "BORDER", 1, 1, 1, 0.09)
   if row.hline then row.hline:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0); row.hline:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0); row.hline:SetHeight(1) end
   row.vlines = {}
-  for _ = 1, #WI_COLS do
+  for _ = 1, #MATH_COLS do
     local v = Flat(row, "BORDER", 1, 1, 1, 0.07)
     if v then v:SetWidth(1) end
     row.vlines[#row.vlines + 1] = v
   end
   row.box = Box(row)
   row.cells = {}
-  for n, c in ipairs(WI_COLS) do
+  for n, c in ipairs(MATH_COLS) do
     local fs = Cell(row, c[2] + PAD, -3, c[3] - 2 * PAD, c[4])
     if fs.SetWordWrap then fs:SetWordWrap(n == 2) end      -- formulas wrap; the rest stay on one line
     row.cells[n] = fs
@@ -668,11 +669,11 @@ local function MathRow(i)
   return row
 end
 
--- A row's columns: the sheet's own, or the What if's (your value, the what-if's, the change).
+-- A row's columns: the sheet's own.
 local function LayoutRow(row, cols)
   if row.cols == cols then return end
   row.cols = cols
-  for n, c in ipairs(WI_COLS) do
+  for n, c in ipairs(MATH_COLS) do
     local fs, col = row.cells[n], cols[n]
     if fs.ClearAllPoints then fs:ClearAllPoints() end
     if col then
@@ -740,16 +741,16 @@ local function BuildMathPane(pane)
     "right-click it or its arrow to put it back. Hover a line for where its number comes from.|r",
     "GameFontHighlightSmall", LEFT, y - 18, W)
   O.mathListW = W - SCROLL_W
-  -- column titles, like a sheet's (with a What if: Now, What if and Change)
+  -- column titles, like a sheet's
   O.mathTitles = {}
-  for n in ipairs(WI_COLS) do
+  for n in ipairs(MATH_COLS) do
     O.mathTitles[n] = Cell(pane, LEFT + PAD, MATH_TOP + 15, 10, "LEFT", "GameFontNormalSmall")
   end
   O.LayoutTitles(MATH_COLS)
   local under = Flat(pane, "BORDER", 1, 0.82, 0, 0.35)
   if under then under:SetSize(O.mathListW, 1) end
   O.mathUnder = under
-  -- the table (its column titles too) in the game's dark inset, as the Stats and Consumables tabs'
+  -- the table (its column titles too) in the game's dark inset, as the Stats tab's
   local inset = try("Frame", pane, "InsetFrameTemplate")
   O.mathInset = inset
   local sf = try("ScrollFrame", pane, "UIPanelScrollFrameTemplate") or CreateFrame("ScrollFrame", nil, pane)
@@ -766,15 +767,13 @@ local function BuildMathPane(pane)
   child:SetSize(O.mathListW, ROW_GAP)
   if sf.SetScrollChild then sf:SetScrollChild(child) end
   O.mathScroll, O.mathChild, O.mathRows = sf, child, {}
-  -- the What if's controls between the line above and the sheet (WhatIfUI.lua); the sheet under them
-  local h = O.BuildWhatIfPanel and O.BuildWhatIfPanel(pane, LEFT, TOP - 36, W) or 0
-  O.PlaceSheet(h)
+  O.PlaceSheet()
 end
 
--- The sheet (its column titles, inset and scroll) under the What if panel, h pixels tall.
-function O.PlaceSheet(h)
+-- The sheet (its column titles, inset and scroll) under the line above it.
+function O.PlaceSheet()
   local W = MATH_WIDTH - 2 * MARGIN
-  local top = (h and h > 0) and (TOP - 36 - h - 6 - 22) or MATH_TOP
+  local top = MATH_TOP
   if O.mathTop == top then return end
   O.mathTop = top
   local pane = O.mathPane
@@ -917,23 +916,7 @@ function O.FillMath(S)
     rows = { { note = "Could not work this out (/hm dump saves the error)." } }
   end
   if #rows == 0 then rows = { { note = "No numbers yet." } } end
-  -- the What if: its panel above the sheet, its numbers beside yours
-  local wiRows, values, wide = {}, nil, false
-  if O.WhatIfRows then
-    local okW, a, b, c = pcall(O.WhatIfRows, S, rows)
-    if okW then wiRows, values, wide = a, b, c elseif ns.LogError then ns.LogError("whatif", a) end
-  end
-  if #wiRows > 0 or values then
-    local all = {}
-    for _, r in ipairs(wiRows) do all[#all + 1] = r end
-    for i, r in ipairs(rows) do
-      local v = values and values[i]
-      if v then r.wiValue, r.wiChange = v.value, v.change end
-      all[#all + 1] = r
-    end
-    rows = all
-  end
-  local cols = wide and WI_COLS or MATH_COLS
+  local cols = MATH_COLS
   O.LayoutTitles(cols)
   local y, stripe = 0, 0
   O.mathAnchors = {}
@@ -988,10 +971,6 @@ function O.FillMath(S)
       local mine = e and e.orig ~= nil
       c[1]:SetText((r[1]:gsub("^%s+", ""))); c[2]:SetText("|cffc8c8c8" .. r[2] .. "|r")
       c[3]:SetText(mine and ("|cff66bbff" .. r[3] .. "|r") or ("|cffffffff" .. r[3] .. "|r"))
-      if wide and not r.tbl then
-        c[4]:SetText(r.wiValue and ("|cff66bbff" .. r.wiValue .. "|r") or "")
-        c[5]:SetText(r.wiChange or "")
-      end
       row.src = r[4]
       -- sub-lines (two leading spaces) sit indented under their line
       if c[1].ClearAllPoints then c[1]:ClearAllPoints() end
@@ -1407,7 +1386,7 @@ local function PotionSettings(p, x, y)
   end
 end
 
--- Tooltips, on the Stats tab: the item line and what it shows, and the spell line.
+-- Tooltips, on the Options tab: the item line and what it shows, the spell line.
 local function TooltipSettings(p, x, y)
   local tips = function() return db().tooltips end
   local function opt(id, oy, label, help, key)
@@ -1427,7 +1406,13 @@ local function TooltipSettings(p, x, y)
     "Hold Shift for the math: base heal + coefficient x healing power, talents, crits and your overheal, " ..
     "then every rank side by side.\n\nThe game's own spell tooltip can leave out downranking (in dungeons " ..
     "especially), so a downranked rank says what it really heals.", "spells")
-  Check(p, "tipBagArrows", x, y - 120, "Show upgrade arrows in your bags and bank",
+end
+
+-- Items, on the Options tab: the upgrade arrows on your bag and bank items (BagArrows.lua).
+local function ItemSettings(p, x, y)
+  local tips = function() return db().tooltips end
+  Header(p, "Items", x, y)
+  Check(p, "tipBagArrows", x, y - 24, "Show upgrade arrows in your bags and bank",
     "A green arrow on the icon of each item in your bags and bank that its tooltip calls an upgrade, and a " ..
     "red one pointing down on a downgrade. Same number as the tooltip: nothing on items that aren't gear " ..
     "for you, that you can't use, or that change nothing.",
@@ -1435,7 +1420,7 @@ local function TooltipSettings(p, x, y)
     function(v) tips().bagArrows = v; if ns.BagArrows then ns.BagArrows.Refresh() end end)
 end
 
--- Action bars, in a panel of their own: the numbers on your action buttons (ActionBars.lua),
+-- Action bars, on the Options tab: the numbers on your action buttons (ActionBars.lua),
 -- each switch in its number's colour, and the corner marks.
 local function ActionBarSettings(p, x, y)
   local AB = ns.ActionBars
@@ -1681,94 +1666,82 @@ local function Build()
   local ui = HolyMathDB.ui
   if ui and ui.point then p:ClearAllPoints(); p:SetPoint(ui.point, UIParent, ui.rel or ui.point, ui.x or 0, ui.y or 0) end
 
-  O.panes = { settings = Pane(p), consumables = Pane(p), math = Pane(p) }
-  O.panes.enchants = O.panes.consumables     -- the Enchants tab draws on the Consumables tab's pane
+  O.panes = { settings = Pane(p), math = Pane(p), options = Pane(p) }
   local frame = p
   p = O.panes.settings
 
-  -- The Stats tab, built like the Consumables and Math tabs: controls on top, a grey line,
-  -- one inset holding a table in two columns, the Math tab's gold section bands,
-  -- striped rows and boxed values.
-  --   Counts you as [ Best for you: Greater Heal filler v ] [Action bars...] [Your spells and overheal] [Tooltips and minimap...]
+  -- The Stats tab: what your character heals and what each stat is worth to you, in the
+  -- Math tab's look (gold section bands, striped rows), and your fight under it. The other settings are on the Options tab.
+  --   Playstyle [ Best for you: Greater Heal filler v ]                [Your spells and overheal]
   --   270 HPS  after overheal - 343 before, in a 180 s fight
   --   +--------------------------------------------+---------------------------------------------+
-  --   | Worth in healing power                     | Your fight                                  |
-  --   | MP5       | mana back every 5 s  |   2.32   | Fight length              < [  180 s ] >     |
+  --   | Worth in healing power                     | Where your healing comes from               |
+  --   | MP5       | mana back every 5 s  |   2.32   | Greater Heal                     |   53%    |
   --   | ...                                        | ...                                         |
-  --   | Where your healing comes from              | [x] Count Inspiration                       |
-  --   | Greater Heal                     |   53%    | Potions  Major Mana Potion (all)  [Change...]|
   --   +--------------------------------------------+---------------------------------------------+
   --   Worth: what one of a stat heals, counted in healing power ...
   local W = MATH_WIDTH - 2 * MARGIN
   local y = TOP
   CountsAs(p, LEFT, y, 262)
-  local tipb = Button(p, "Tooltips and minimap...", 168, 22, function() O.ShowPanel("tooltips") end)
-  tipb:SetPoint("TOPLEFT", p, "TOPLEFT", LEFT + W - 168, y)
-  Tip(tipb, "Tooltips and minimap", "What Holy Math adds to item and spell tooltips, and its minimap button.")
-  O.controls.TooltipOptions = tipb
   local ohb = Button(p, "Your spells and overheal", 176, 22, function() O.ShowMath("spells") end)
-  ohb:SetPoint("RIGHT", tipb, "LEFT", -6, 0)
+  ohb:SetPoint("TOPLEFT", p, "TOPLEFT", LEFT + W - 176, y)
   Tip(ohb, "Your spells", "Opens the Math tab at Your spells: every healing spell you know, all its ranks, " ..
     "the most efficient one, and the overheal you expect for it.")
   O.controls.YourSpells = ohb
-  local barb = Button(p, "Action bars...", 104, 22, function() O.ShowPanel("actionBars") end)
-  barb:SetPoint("RIGHT", ohb, "LEFT", -6, 0)
-  Tip(barb, "Action bars", "Numbers on your action buttons: each rank's expected heal, heal per mana, heal per " ..
-    "second and casts until out of mana, and a mark on your most efficient and downranked ranks.")
-  O.controls.ActionBarOptions = barb
 
-  -- the result in a line, as the Consumables tab's "Level 52, ..."
+  -- the result in a line
   O.hps = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  O.hps:SetPoint("TOPLEFT", LEFT, y - 32)
+  y = y - 32   -- under Playstyle
+  O.hps:SetPoint("TOPLEFT", LEFT, y - 4)
   O.hps:SetJustifyH("LEFT")
   O.hps:SetText("")
   O.hpsNote = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   O.hpsNote:SetPoint("BOTTOMLEFT", O.hps, "BOTTOMRIGHT", 6, 1)
   O.hpsNote:SetJustifyH("LEFT")
   local rhit = CreateFrame("Frame", nil, p)
-  rhit:SetPoint("TOPLEFT", LEFT, y - 30)
-  rhit:SetSize(W, 18)
+  rhit:SetPoint("TOPLEFT", LEFT, y - 2)
+  rhit:SetSize(W - 190, 18)
   rhit:EnableMouse(true)
   Tip(rhit, "HPS (healing per second)",
     "What you heal per second over your fight, with your current stats, talents and spells, after the " ..
-    "overheal you expect, in the playstyle Holy Math counts you as. Updates by itself when your gear, buffs, " ..
-    "talents or these settings change; item tooltips use the same settings.")
+    "overheal you expect, in the playstyle Holy Math counts you as (Playstyle, above). Updates by itself when your " ..
+    "gear, buffs, talents or settings change; item tooltips use the same settings.")
 
-  -- the table: one inset, two columns, rows as the Math tab draws them
-  local TT, TH = y - 54, 280
-  local inset = try("Frame", p, "InsetFrameTemplate")
-  if inset then inset:SetPoint("TOPLEFT", p, "TOPLEFT", LEFT - 4, TT + 4); inset:SetSize(W + 8, TH + 8) end
+  -- a table's pieces on pane tp, its two columns at CX, CW wide: a section's gold band, and
+  -- a row's grid (every other one striped, a line under it, lines between its columns)
   local CW = math.floor((W - 12) / 2)
   local CX = { LEFT + 2, LEFT + 2 + CW + 8 }
   local RH, SH = 22, 22
-  local function band(col, by, title)
-    local t = Flat(p, "BACKGROUND", 0.55, 0.42, 0.1, 0.30)
-    if t then t:SetPoint("TOPLEFT", p, "TOPLEFT", CX[col], by); t:SetSize(CW, SH) end
-    local l = Flat(p, "BORDER", 1, 0.82, 0, 0.25)
-    if l then l:SetPoint("TOPLEFT", p, "TOPLEFT", CX[col], by - SH + 1); l:SetSize(CW, 1) end
-    Label(p, title, "GameFontNormal", CX[col] + 6, by - 4)
+  local function band(tp, col, by, title)
+    local t = Flat(tp, "BACKGROUND", 0.55, 0.42, 0.1, 0.30)
+    if t then t:SetPoint("TOPLEFT", tp, "TOPLEFT", CX[col], by); t:SetSize(CW, SH) end
+    local l = Flat(tp, "BORDER", 1, 0.82, 0, 0.25)
+    if l then l:SetPoint("TOPLEFT", tp, "TOPLEFT", CX[col], by - SH + 1); l:SetSize(CW, 1) end
+    Label(tp, title, "GameFontNormal", CX[col] + 6, by - 4)
     return by - SH
   end
-  -- a row's grid: every other one striped, a line under it, lines between its columns
-  local function grid(col, ry, h, n, cols)
+  local function grid(tp, col, ry, h, n, cols)
     if n % 2 == 0 then
-      local st = Flat(p, "BACKGROUND", 1, 1, 1, 0.04)
-      if st then st:SetPoint("TOPLEFT", p, "TOPLEFT", CX[col], ry); st:SetSize(CW, h) end
+      local st = Flat(tp, "BACKGROUND", 1, 1, 1, 0.04)
+      if st then st:SetPoint("TOPLEFT", tp, "TOPLEFT", CX[col], ry); st:SetSize(CW, h) end
     end
-    local hl = Flat(p, "BORDER", 1, 1, 1, 0.09)
-    if hl then hl:SetPoint("TOPLEFT", p, "TOPLEFT", CX[col], ry - h + 1); hl:SetSize(CW, 1) end
+    local hl = Flat(tp, "BORDER", 1, 1, 1, 0.09)
+    if hl then hl:SetPoint("TOPLEFT", tp, "TOPLEFT", CX[col], ry - h + 1); hl:SetSize(CW, 1) end
     for _, cx in ipairs(cols or {}) do
-      local v = Flat(p, "BORDER", 1, 1, 1, 0.07)
-      if v then v:SetPoint("TOPLEFT", p, "TOPLEFT", CX[col] + cx, ry); v:SetSize(1, h) end
+      local v = Flat(tp, "BORDER", 1, 1, 1, 0.07)
+      if v then v:SetPoint("TOPLEFT", tp, "TOPLEFT", CX[col] + cx, ry); v:SetSize(1, h) end
     end
   end
 
-  -- left: what each stat is worth, then where your healing comes from
+  -- the table: one inset, what each stat is worth on the left, where your healing comes from on the right
+  local TT, TH = y - 30, SH + 5 * RH
+  local inset = try("Frame", p, "InsetFrameTemplate")
+  if inset then inset:SetPoint("TOPLEFT", p, "TOPLEFT", LEFT - 4, TT + 4); inset:SetSize(W + 8, TH + 8) end
   local NAME_W, VAL_W = 90, 60
-  local ry = band(1, TT, "Worth in healing power")
+  local ry = band(p, 1, TT, "Worth in healing power")
   O.weightCells = {}
   for r = 1, 5 do
-    grid(1, ry, RH, r, { NAME_W, CW - VAL_W })
+    grid(p, 1, ry, RH, r, { NAME_W, CW - VAL_W })
     local c = { group = r <= 3 and 1 or 2,
                 name = Cell(p, CX[1] + 6, ry - 4, NAME_W - 10, "LEFT", "GameFontHighlightSmall"),
                 note = Cell(p, CX[1] + NAME_W + 6, ry - 4, CW - NAME_W - VAL_W - 12, "LEFT", "GameFontDisableSmall"),
@@ -1788,31 +1761,43 @@ local function Build()
     "but crit and haste by the 1%, so those two are per 1%: an item with +1% crit at 6.84 is " ..
     "worth about +7 healing power. The best of each kind is green. Item tooltips weigh a whole item for you.\n\n" ..
     "The values change with your gear, talents and fight.")
-  ry = band(1, ry - 8, "Where your healing comes from")
+  ry = band(p, 2, TT, "Where your healing comes from")
   O.split = { rows = {} }
   for r = 1, 5 do
-    grid(1, ry, RH, r, { CW - VAL_W })
-    O.split.rows[r] = { name = Cell(p, CX[1] + 6, ry - 4, CW - VAL_W - 12, "LEFT", "GameFontHighlightSmall"),
-                        value = Cell(p, CX[1] + CW - VAL_W + 6, ry - 4, VAL_W - 12, "RIGHT", "GameFontHighlightSmall") }
+    grid(p, 2, ry, RH, r, { CW - VAL_W })
+    O.split.rows[r] = { name = Cell(p, CX[2] + 6, ry - 4, CW - VAL_W - 12, "LEFT", "GameFontHighlightSmall"),
+                        value = Cell(p, CX[2] + CW - VAL_W + 6, ry - 4, VAL_W - 12, "RIGHT", "GameFontHighlightSmall") }
     for _, fs in pairs(O.split.rows[r]) do if fs.SetWordWrap then fs:SetWordWrap(false) end end
     ry = ry - RH
   end
   local shit = CreateFrame("Frame", nil, p)
-  shit:SetPoint("TOPLEFT", CX[1], ry + 5 * RH + SH)
+  shit:SetPoint("TOPLEFT", CX[2], TT)
   shit:SetSize(CW, SH + 5 * RH)
   shit:EnableMouse(true)
   Tip(shit, "Where your healing comes from", "Each spell's share of what you heal over the fight, after " ..
     "overheal, in the playstyle Holy Math counts you as." ..
     ((E.SPELLS and E.SPELLS.RENEW) and " Inspiration is the damage the tank's extra armor saves." or ""))
 
-  -- right: your fight; each value in a box with the game's arrows either side
+  -- under the table: what the worth means
+  O.result = Label(p, "", "GameFontDisableSmall", LEFT, TT - TH - 10, W)
+
+  -- Your fight, under it: the same table look, each value in a box with the game's arrows either
+  -- side. Left the fight itself, right your mana (the totems, buffs and potions you get).
+  --   +-----------------------------------------+ +-----------------------------------------+
+  --   | Your fight                              | | Your mana                               |
+  --   | Fight length              < [  180 s ] >| | Mana Tide totems           < [    1 ] > |
+  --   | ...                                     | | Potions  Major Mana Potion  [Change...] |
+  --   +-----------------------------------------+ +-----------------------------------------+
+  local FT = TT - TH - 44
   local FH = 26
-  ry = band(2, TT, "Your fight")
-  local n = 0
-  local function stepper(id, label, help, get, set, lo, hi, step, fmt)
-    n = n + 1
-    grid(2, ry, FH, n)
-    local x0 = CX[2]
+  local fy = { band(p, 1, FT, "Your fight"), band(p, 2, FT, "Your mana") }
+  local fn = { 0, 0 }
+  local MANA_ROWS = { tides = true, wisdom = true, spring = true, innervate = true }
+  local function stepper(col, id, label, help, get, set, lo, hi, step, fmt)
+    fn[col] = fn[col] + 1
+    local ry = fy[col]
+    grid(p, col, ry, FH, fn[col])
+    local x0 = CX[col]
     local name = Cell(p, x0 + 6, ry - 7, CW - 170, "LEFT", "GameFontHighlightSmall")
     name:SetText(label)
     local hit = CreateFrame("Frame", nil, p)
@@ -1861,32 +1846,49 @@ local function Build()
       if minus.SetEnabled then minus:SetEnabled(v > lo) end
       if plus.SetEnabled then plus:SetEnabled(v < hi) end
     end
-    ry = ry - FH
+    fy[col] = ry - FH
   end
-  stepper("fight", "Fight length",
+  stepper(1, "fight", "Fight length",
     "How long the fights you heal usually last (a typical raid boss: about 2 minutes; dungeon pulls: under 1). In long fights you run out of mana, so mana " ..
     "(MP5, spirit, intellect) is worth more; in short fights healing power counts most.",
     function() return db().settings.fightLength end, function(v) db().settings.fightLength = v end,
     30, 900, 30, function(v) return v .. " s" end)
-  -- the class's own rows (Models/PriestMath.lua, Models/PaladinMath.lua: E.FIGHT_ROWS):
-  -- { id, label, help, setting, lo, hi, step, format, default = } or { id, label, help, setting, check = true }
+  -- the class's own rows (Models/PriestMath.lua, Models/PaladinMath.lua: E.FIGHT_ROWS), the mana
+  -- sources on the right: { id, label, help, setting, lo, hi, step, format, default = } or
+  -- { id, label, help, setting, check = true }
   for _, r in ipairs(E.FIGHT_ROWS or {}) do
-    local key = r[4]
+    local key, col = r[4], MANA_ROWS[r[1]] and 2 or 1
     if r.check then
-      n = n + 1
-      grid(2, ry, FH, n)
-      Check(p, r[1], CX[2] + 6, ry, r[2], r[3],
+      fn[col] = fn[col] + 1
+      grid(p, col, fy[col], FH, fn[col])
+      Check(p, r[1], CX[col] + 6, fy[col], r[2], r[3],
         function() return db().settings[key] end, function(v) db().settings[key] = v end)
-      ry = ry - FH
+      fy[col] = fy[col] - FH
+    elseif r.steps then
+      -- a few set values (Raid size: 5, 10, 20, 40): the arrows step through them; r.onSet(settings, v)
+      -- after a change (Raid size fills in each spell's overheal)
+      local steps = r.steps
+      local function at()
+        local v = db().settings[key] or r.default
+        for i, x in ipairs(steps) do if x == v then return i end end
+        return 1
+      end
+      stepper(col, r[1], r[2], r[3], at, function(i)
+        local v = steps[math.floor(i + 0.5)]
+        if v == nil or v == db().settings[key] then return end
+        db().settings[key] = v
+        if r.onSet then r.onSet(db().settings, v) end
+      end, 1, #steps, 1, function(i) return (r.format or tostring)(steps[i]) end)
     else
       local lo = r[5]
-      stepper(r[1], r[2], r[3], function() return db().settings[key] or r.default or lo end,
+      stepper(col, r[1], r[2], r[3], function() return db().settings[key] or r.default or lo end,
         function(v) db().settings[key] = math.floor(v * 1e6 + 0.5) / 1e6 end, lo, r[6], r[7], r[8])
     end
   end
   -- the potions: which, and a panel beside the window to change them
-  n = n + 1
-  grid(2, ry, FH + 2, n)
+  fn[2] = fn[2] + 1
+  local ry = fy[2]
+  grid(p, 2, ry, FH + 2, fn[2])
   local potb = Button(p, "Change...", 90, 22, function() O.ShowPanel("potions") end)
   potb:SetPoint("TOPLEFT", p, "TOPLEFT", CX[2] + CW - 94, ry - 2)
   Tip(potb, "Potions", POTION_HELP)
@@ -1897,25 +1899,39 @@ local function Build()
     local list = db().settings.potions
     O.potionSummary:SetText((ns.Profiles and ns.Profiles.PotionText) and ns.Profiles.PotionText(list) or "")
   end
+  fy[2] = ry - FH - 2
+  -- both in one inset, as the table above
+  local fbottom = math.min(fy[1], fy[2])
+  local finset = try("Frame", p, "InsetFrameTemplate")
+  if finset then finset:SetPoint("TOPLEFT", p, "TOPLEFT", LEFT - 4, FT + 4); finset:SetSize(W + 8, FT - fbottom + 8) end
+  if finset and finset.SetFrameLevel and p.GetFrameLevel then finset:SetFrameLevel(p:GetFrameLevel()) end
 
-  -- under the table, as the Consumables tab's: what the worth means
-  O.result = Label(p, "", "GameFontDisableSmall", LEFT, TT - TH - 10, W)
+  -- The Options tab: the rest of the settings. Left, tooltips, items (bag arrows) and the
+  -- minimap button; right, your action bars. Defaults and the version at the bottom.
+  --   Tooltips                                                Numbers on your action bars
+  --   [x] Show Holy Math on item tooltips                     [x] Show Holy Math on your action bars
+  --   ...                                                     ...
+  local op = O.panes.options
 
-  -- the panels beside the window: potions, and tooltips with the minimap button
-  local potions = O.Panel(frame, "potions", "Potions", COL_W + 28, 300)
-  PotionSettings(potions, 14, -30)
-  local tips = O.Panel(frame, "tooltips", "Tooltips and minimap", COL_W + 28, 244)
-  TooltipSettings(tips, 14, -30)
-  local barPanel = O.Panel(frame, "actionBars", "Action bars", COL_W + 28, 236)
-  ActionBarSettings(barPanel, 14, -30)
-  Check(tips, "minimap", 14, -188, "Show the minimap button",
+  -- right: tooltips and the minimap button, then your action bars
+  local RX = CX[2] + 8
+  y = TOP
+  TooltipSettings(op, LEFT, y)
+  ItemSettings(op, LEFT, y - 130)
+  Header(op, "Minimap", LEFT, y - 188)
+  Check(op, "minimap", LEFT, y - 212, "Show the minimap button",
     "A small Holy Math button on the edge of the minimap: click opens this window, right-click opens it at " ..
-    "the Consumables tab, drag moves it. /hm minimap does the same as this switch.",
+    "the Options tab, drag moves it. /hm minimap does the same as this switch.",
     function() return ns.Minimap and ns.Minimap.Shown() end,
     function(v) if ns.Minimap then ns.Minimap.SetShown(v) end end)
+  ActionBarSettings(op, RX, y)
+
+  -- the potions: a panel beside the window
+  local potions = O.Panel(frame, "potions", "Potions", COL_W + 28, 300)
+  PotionSettings(potions, 14, -30)
 
   -- Defaults, bottom left, as in the game's own options --------------------------
-  local def = Button(p, "Defaults", 110, 22, function()
+  local def = Button(op, "Defaults", 110, 22, function()
     local d = ns.ClassDefaults(ns.model)
     db().settings, db().rotation, db().tooltips = d.settings, d.rotation, ns.TooltipDefaults()
     db().actionBars = ns.ActionBarDefaults()
@@ -1928,13 +1944,12 @@ local function Build()
     "(in the loaded profile too, if one is loaded).")
   O.controls.Defaults = def
   -- which version this is, next to it
-  local ver = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  local ver = op:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   ver:SetPoint("LEFT", def, "RIGHT", 12, 0)
   ver:SetText(O.VersionText())
   O.version = ver
 
   BuildMathPane(O.panes.math)
-  if O.BuildConsumables then O.BuildConsumables(O.panes.consumables) end
   Tabs(frame)
   YourValuesLine(frame)
   ProfileControls(frame)
@@ -2046,10 +2061,6 @@ function O.Refresh(force)
     end
   end
   if O.mathRows then O.FillMath(S) end
-  if O.FillConsumables and (O.tab == "consumables" or O.tab == "enchants") then
-    local ok, err = pcall(O.FillConsumables)
-    if not ok and ns.LogError then ns.LogError("consumables", err) end
-  end
   O.FillYourValues()
 end
 

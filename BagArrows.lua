@@ -19,11 +19,17 @@
      The open bags are looked through four times a second while one is shown; an arrow goes
      the moment its button hides.
 
-     Working out an item runs the model a few times, so items are worked out a few at a time
-     each frame (a few milliseconds) and kept by link until your state changes (gear, buffs,
-     talents, settings: ns.MarkDirty), checked at most every 2 s while a bag is open; until
-     then an arrow keeps what it showed. Switched off in the window (Tooltips and minimap:
+     Working out an item runs the model some hundred times, so it is done a little each frame:
+     one item at a time, in a coroutine that puts the work down between the model's runs once
+     the frame's share is used (1 to 3 ms, 15% of the frame, the look through the bags counted
+     in it: the model's E.breathe), only while a bag or the bank is open and never in a fight.
+     What's worked out is kept by link until
+     your state changes (gear, stats, talents, settings); the state is asked for when a bag
+     opens and, while one is open, at most every 2 s; until an item is worked out again its
+     arrow keeps what it showed. Switched off in the window (Tooltips and minimap:
      db.tooltips.bagArrows).
+     (20 Dec 2026: an item took 20 to 40 ms in one go, so an open bag stuttered for seconds,
+     and again after every fight.)
 ]]--
 
 local ADDON, ns = ...
@@ -270,12 +276,15 @@ end
 
 -- Look through the open bags and bank: each button's arrow from what's known, the items not
 -- known yet (or from before your state changed) queued.
+local hosts = {}       -- the bags and bank of the last look
 function BA.Pass()
+  hosts = {}
   if not on() then BA.HideAll(); BA.slots = {}; return end
   local slots = BA.Collect()
   BA.slots = slots
-  local keep = {}
+  local keep, seen = {}, {}
   for _, s in ipairs(slots) do
+    if s.host and not seen[s.host] then seen[s.host] = true; hosts[#hosts + 1] = s.host end
     local k = s.link and known[s.link]
     if s.link and (known[s.link] == nil or stale[s.link]) then want(s.link) end
     if k == 1 or k == -1 then show(s.btn, s.host, k); keep[s.btn] = true end
@@ -283,31 +292,68 @@ function BA.Pass()
   for btn in pairs(active) do if not keep[btn] then release(btn) end end
 end
 
--- The items in the queue, worked out a few at a time.
-local function work(budgetMs)
-  if #pending == 0 then return false end
-  local S = ns.State and ns.State()
-  if not (S and S.weights) then return false end
-  local clock = debugprofilestop
-  local start = clock and clock() or 0
-  local done = 0
-  while #pending > 0 do
-    local link = table.remove(pending, 1)
-    queued[link] = nil
-    local k = ns.ItemUpgrade and ns.ItemUpgrade(link)
-    if k == nil then
-      -- not gear for you, or not loaded yet (asked again once the game has it)
-      local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-      local loaded = not info or (select(1, info(link)) ~= nil)
-      k = loaded and 0 or false
+-- The clock the work is timed with (ms): the game's, else Lua's (the tests).
+local precise = GetTimePreciseSec
+local now = (precise and function() return precise() * 1000 end) or debugprofilestop
+  or (os and os.clock and function() return os.clock() * 1000 end)
+local job              -- the item being worked out: { link, co }
+local started, deadline, breaths = 0, 0, 0
+local MOST = 100       -- runs of the model in one frame at most, whatever the clock says
+-- The frame's share is used: by the clock, or by the count with none (or one set back, as
+-- debugprofilestart does to the game's).
+local function spent()
+  if not now then return breaths >= 30 end
+  local t = now()
+  return t >= deadline or t < started or breaths >= MOST
+end
+-- Between two runs of the model (its E.breathe): put the work down when the frame's share is used.
+local function breather()
+  breaths = breaths + 1
+  if spent() then coroutine.yield() end
+end
+BA.longest = 0         -- the longest the work kept one frame (ms), for /hm bags and the tests
+
+-- An item's arrow, on every slot of the last look that holds it.
+local function mark(link, k)
+  for _, s in ipairs(BA.slots) do
+    if s.link == link then
+      if k == 1 or k == -1 then show(s.btn, s.host, k) else release(s.btn) end
     end
-    known[link], stale[link] = k, nil
-    done = done + 1
-    if clock then
-      if clock() - start >= budgetMs then break end
-    elseif done >= 2 then break end
   end
-  return true
+end
+
+-- The items in the queue, worked out for budgetMs with your state S, each one's arrow set when
+-- it's done.
+local function work(budgetMs, S)
+  local E = ns.model
+  started = now and now() or 0
+  deadline, breaths = started + budgetMs, 0
+  while job or #pending > 0 do
+    if not job then
+      local link = table.remove(pending, 1)
+      queued[link] = nil
+      job = { link = link, co = coroutine.create(function() return ns.ItemUpgradeSliced(link, S) end) }
+    end
+    E.breathe = breather
+    local ok, k = coroutine.resume(job.co)
+    E.breathe = nil
+    if not ok then ns.LogError("itemArrow", k); k = nil end
+    if not ok or coroutine.status(job.co) == "dead" then
+      local link = job.link
+      job = nil
+      if k == nil then
+        -- not gear for you, or not loaded yet (asked again once the game has it)
+        local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+        local loaded = not info or (select(1, info(link)) ~= nil)
+        k = loaded and 0 or false
+      end
+      local was = known[link]
+      known[link], stale[link] = k, nil
+      if was ~= k then mark(link, k) end
+    end
+    if spent() then break end
+  end
+  if now then BA.longest = math.max(BA.longest, now() - started) end
 end
 
 ---------------------------------------------------------------------------
@@ -316,35 +362,76 @@ end
 local frame, lastState
 local wantState, wantPass, tState, tPass = true, true, 0, 0
 local PASS_EVERY = 0.25
+local open = false     -- a bag or the bank is shown
 
 function BA.StateChanged() wantState = true end
 function BA.Refresh() wantPass = true; if frame then BA.Tick(0) end end
 
+-- Nothing to work out: what was queued is asked for again when it shows.
+local function idle()
+  if job or #pending > 0 then job, pending, queued = nil, {}, {} end
+end
+
+-- Your state for the arrows: asked for (read again when your buffs or gear changed) when a bag
+-- opens and, while one is open, when something changed it, at most every 2 s (ask: now); between
+-- those the one there is. A new one: what's known is from before, and what's shown is queued.
+local function stateFor(ask)
+  local S, asked
+  if ask or not open or (wantState and tState >= 2) then
+    open, wantState, tState, asked = true, false, 0, true
+    S = ns.State and ns.State()
+  else
+    S = ns.StateNow and ns.StateNow()
+  end
+  if S ~= lastState then
+    lastState, job, asked = S, nil, true
+    for link in pairs(known) do stale[link] = true end
+    for _, s in ipairs(BA.slots) do if s.link then want(s.link) end end
+  end
+  return S, asked
+end
+
 function BA.Tick(elapsed)
   if not ns.enabled then return end
   elapsed = elapsed or 0
+  local t0 = now and now()
   tState, tPass = tState + elapsed, tPass + elapsed
-  -- an arrow goes the moment its button hides (a bag closed)
-  for btn in pairs(active) do if not visible(btn) then release(btn) end end
+  -- an arrow goes the moment its button hides (a bag closed), and a closed bag is looked at again
+  -- at once (its items aren't worked out any more)
+  for btn in pairs(active) do if not visible(btn) then release(btn); wantPass = true end end
+  for _, h in ipairs(hosts) do if not visible(h) then wantPass = true; break end end
   if not on() then
     if next(active) then BA.HideAll() end
+    idle()
     return
   end
-  if wantState and tState >= 2 and #BA.slots > 0 then
-    wantState, tState = false, 0
-    local S = ns.State and ns.State()
-    if S and S ~= lastState then
-      lastState = S
-      -- kept on show; what's in the open bags worked out again, the rest when it shows again
-      for link in pairs(known) do stale[link] = true end
-      for _, s in ipairs(BA.slots) do if s.link then want(s.link) end end
-    end
-  end
+  local looked = false
   if wantPass or tPass >= PASS_EVERY then
-    wantPass, tPass = false, 0
+    wantPass, tPass, looked = false, 0, true
     BA.Pass()
   end
-  if work(4) then wantPass = true end
+  -- no bag open: nothing is worked out
+  if #BA.slots == 0 then
+    open = false
+    idle()
+    return
+  end
+  -- in a fight the arrows keep what they showed
+  if ns.Fighting and ns.Fighting() then return end
+  local S, asked = stateFor()
+  if not (job or #pending > 0) or not S then return end
+  -- 15% of the frame, 1 to 3 ms, less what the look through the bags and your state took of it
+  -- (the frame a bag opens: all of it)
+  local budget = math.max(1, math.min(3, elapsed * 150))
+  if t0 then
+    budget = budget - (now() - t0)
+    if budget < 0.5 or now() < t0 then return end
+  elseif looked or asked then
+    return
+  end
+  -- a new state's own result (S.base: one run of the model) is a frame's work
+  if rawget(S, "base") == nil then local _ = S.base; return end
+  work(budget, S)
 end
 
 function BA.Init()
@@ -379,7 +466,10 @@ end
 -- Work the whole queue out now, then look again.
 function BA.Flush()
   BA.Pass()
-  while #pending > 0 do work(1e9) end
+  local S = stateFor(true)
+  if S and S.base then
+    while job or #pending > 0 do work(1e9, S) end
+  end
   BA.Pass()
 end
 

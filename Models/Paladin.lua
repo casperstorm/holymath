@@ -442,6 +442,7 @@ function E.ModelTooltipHeal(key, rank, st, t, set)
 end
 E.HOLD = 120
 function E.ApplyClientData(spells, st, t, set)
+  if E.ClearRunCache then E.ClearRunCache() end   -- (Models/Engine.lua: runs kept for item comparisons)
   E.SPELLS = copy(E.GAME_SPELLS)
   local report = {}
   for _, c in ipairs(spells or {}) do
@@ -487,13 +488,15 @@ function E.ManaParts(st, t, set)
   local pots = E.PotionPlan(st, set)
   local tideN = max(1, ceil((fl - 5) / 300))
   local innN = max(1, ceil((fl - 15) / 360))
+  -- expected uses (settings.smoothCounts, see Priest.lua E.ManaParts)
+  if set.smoothCounts then tideN, innN = max(0.5, (fl - 5) / 300 + 0.5), max(0.5, (fl - 15) / 360 + 0.5) end
   local innEach = (set.innervate and 1 or 0) * (st.oocRegen * 5 - st.combatRegen) * 4
   local bm = E.BaseMana(st.level)
   local oathN, favorN = E.OathCasts(fl, t, set), E.FavorUses(fl, t, set)
   local oathEach = bm * ((DATA.costPct or {}).OATH or 8) / 100 * (1 - t.benediction)
   local rules = set.rules or E.RULES
   local favorEach = rules.freeOath and 0 or bm * ((DATA.costPct or {}).FAVOR or 4) / 100
-  return {
+  local parts = {
     { key = "pool", mana = st.manaPool },
     { key = "mp5", mana = ticks * st.mp5, ticks = ticks, per = st.mp5 },
     { key = "casting", mana = ticks * st.combatRegen, ticks = ticks, per = st.combatRegen },
@@ -505,6 +508,8 @@ function E.ManaParts(st, t, set)
     { key = "favor", mana = -favorN * favorEach, n = favorN, per = -favorEach },
     { key = "judge", mana = rules.judge and -270 or 0, n = rules.judge and 1 or 0, per = -270 },
   }
+  for _, p in ipairs(E.RaidManaParts(set, tideN * set.manaTidesInGroup)) do parts[#parts + 1] = p end
+  return parts
 end
 
 function E.ManaBudget(st, t, set)
@@ -619,13 +624,27 @@ function E.Rotation(rotKey, st, t, set)
   for _, c in ipairs(cands) do s2.rankChoice[c.i] = c.top end
   local best = run(s2)
   if not best then return nil end
+  -- the second round comes by ranks the first tried: each set of ranks is run once
+  local tried = {}
+  local function try()
+    local key = ""
+    for _, c in ipairs(cands) do key = key .. s2.rankChoice[c.i] .. "," end
+    local res = tried[key]
+    if res == nil then
+      local pause = E.breathe   -- (the bag arrows' work, a little each frame: Models/Engine.lua)
+      if pause then pause() end
+      res = run(s2) or false
+      tried[key] = res
+    end
+    return res or nil
+  end
   for _ = 1, 2 do
     for _, c in ipairs(cands) do
       local keep = s2.rankChoice[c.i]
       for r = 1, c.top do
         if r ~= keep then
           s2.rankChoice[c.i] = r
-          local res = run(s2)
+          local res = try()
           if res and res.eff > best.eff + 1e-9 then best, keep = res, r end
         end
       end
@@ -648,7 +667,7 @@ function rotationPass(rotKey, st, t, set, procsIn)
     st = s2
   end
   local gcd = 1.5 / (1 + st.haste)
-  local freeTime = max(0, fl - pots.sleep)
+  local freeTime = max(0, fl - pots.sleep) * E.ActiveShare(set)   -- the time there's something to heal
   local mana = E.ManaBudget(st, t, set)
   local out = { name = rot.name, steps = {}, mana = mana, raw = 0, eff = 0, potions = pots, procs = 0 }
 
@@ -678,7 +697,7 @@ function rotationPass(rotKey, st, t, set, procsIn)
       local cap = step.cap
       if key == "SHOCK" then cap = max(cap or 0, (TIMING.SHOCK and TIMING.SHOCK.cd) or 10) end
       if key == "VIGIL" then cap = max(cap or 0, (TIMING.VIGIL and TIMING.VIGIL.cd) or 6) end
-      local byCd = (cap and not step.fill) and fl / cap or math.huge
+      local byCd = (cap and not step.fill) and fl * E.ActiveShare(set) / cap or math.huge   -- only with something to heal
       local byProcs = (key == "HL" and step.infusion) and procsLeft or math.huge
       local byMana, byTime = mana / c.cost, freeTime / c.time
       -- a Holy Light filler speeds up by the procs there are for it
@@ -886,7 +905,7 @@ function E.BuildPlaystyle(use, st, input, yield)
     local res = buildRun(def, st, t, set, ranks)
     runs = runs + 1
     if res then tried[#tried + 1] = { def = def, res = res } end
-    if runs % 10 == 0 then yield() end
+    if runs % 3 == 0 then yield() end   -- (a few runs at a time: Core.lua searches in the background)
   end
   if #tried == 0 then return nil, "no playstyle could be worked out" end
   table.sort(tried, function(a, b) return a.res.ehps > b.res.ehps end)
@@ -988,7 +1007,7 @@ function E.BestMix(st, t, set)
     end
   end
   if #vars == 0 then return nil end
-  local c, A, b = {}, { {}, {} }, { mana, fl }
+  local c, A, b = {}, { {}, {} }, { mana, fl * E.ActiveShare(set) }
   for j, v in ipairs(vars) do c[j], A[1][j], A[2][j] = v.heal, v.cost, v.time end
   for _, key in ipairs({ "SHOCK", "VIGIL" }) do
     local row, any = {}, false
@@ -996,7 +1015,7 @@ function E.BestMix(st, t, set)
       -- a Vigil's Holy Shock has no cooldown; Holy Shock alone has its own
       if v.key == key then row[j] = 1; any = true else row[j] = 0 end
     end
-    if any then A[#A + 1] = row; b[#b + 1] = fl / max(1, cdOf(key)) end
+    if any then A[#A + 1] = row; b[#b + 1] = fl * E.ActiveShare(set) / max(1, cdOf(key)) end
   end
   local x = E.LP(c, A, b)
   if not x then return nil end
@@ -1014,7 +1033,7 @@ function E.BestMix(st, t, set)
       if not bestHPM or v.heal / v.cycle > bestHPM.heal / bestHPM.cycle then bestHPM = v end
     end
   end
-  out.pause = max(0, fl - used)
+  out.pause = max(0, fl * E.ActiveShare(set) - used)   -- spare time with something to heal
   if out.pause > 1 and bestHPM and bestHPM.cycle < math.huge then
     local extra = set.imperfectPlay * out.pause / bestHPM.cycle
     local item

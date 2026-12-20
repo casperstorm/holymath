@@ -96,12 +96,30 @@ local VIGIL_HELP = "How many people one Light's Vigil heals: the party of the al
 
 -- The Stats tab's "Your fight" rows (Options.lua draws them): steppers and switches.
 E.FIGHT_ROWS = {
+  { "active", "Time with something to heal",
+    "The share of the fight there's someone for you to heal. A boss isn't damage every global cooldown: " ..
+    "the top healing priests on Warcraft Logs (Dec 2026) cast about 80% of a Hyjal Summit boss and 60% " ..
+    "of Onyxia. At 100% Holy Math " ..
+    "counts you casting all the time until your mana runs out, which makes mana stats worth more than they are.",
+    "activeShare", 0.3, 1, 0.05, function(v) return string.format("%d%%", v * 100 + 0.5) end, default = 1 },
   { "oath", "Heals on your Oath's target", OATH_HELP, "oathShare", 0, 1, 0.1, function(v) return pct(v, 0) end },
   { "vigil", "People reached by Light's Vigil", VIGIL_HELP, "vigilHits", 1, 5, 1, tostring, default = 5 },
   { "tides", "Mana Tide totems", "Shaman Mana Tide Totems that reach you in a fight. Each restores about 1,160 mana, " ..
-      "once every 5 minutes. Set 0 if your group has no shaman.", "manaTidesInGroup", 0, 3, 1, tostring },
+      "once every 5 minutes. Set 0 if your group has no shaman.", "manaTidesInGroup", 0, 3, 1, tostring },  { "wisdom", "Blessing of Wisdom on you",
+    "A paladin's Blessing of Wisdom: 36 mana every 5 s (Greater Blessing of Wisdom; checked in a " ..
+    "Dec 2026 raid combat log). The game's regen numbers leave it out, so it counts here.",
+    "blessingOfWisdom", check = true },
+  { "spring", "Mana Spring Totem",
+    "A shaman's Mana Spring Totem in your group: 10 mana every 2 s (not while their Mana Tide is down), counted " ..
+    "for 70% of the fight: about how often its ticks reach you in raid logs. " ..
+    "The game's regen numbers leave it out, so it counts here.",
+    "manaSpring", check = true },
+  { "innervate", "Innervate on you",
+    "A druid's Innervate on you once a fight (every 6 minutes in a long one): 20 s of five times your " ..
+    "spirit regen, also while casting. Take it under half mana: at full mana it's wasted.",
+    "innervate", check = true },
 }
-E.FIGHT_SUMMARY = "the fight, your Oath's target, Light's Vigil, Mana Tide, potions"
+E.FIGHT_SUMMARY = "the fight, time with something to heal, your Oath's target, Light's Vigil, mana from others, potions"
 E.STAT_NOTES = { Spirit = "mana regen (Reverence: while casting)" }
 E.SETTING_LABELS = { oathShare = { "Heals on your Oath's target", "pct0" }, vigilHits = { "People reached by Light's Vigil" } }
 
@@ -288,7 +306,9 @@ local MANA_LABELS = {
   casting = { "Spirit regen while casting", "%s per 5 s x %s ticks", "game" },
   potions = { "Mana potions", "%s x %s (one every 2 minutes)", "assumption" },
   manaTide = { "Mana Tide", "%s x %s (4 ticks of 290, one every 5 minutes)", "assumption" },
-  innervate = { "Innervate", "%s x %s", "assumption" },
+  innervate = { "Innervate", "%s x %s", "setting" },
+  blessing = { "Blessing of Wisdom", "%s per 5 s x %s ticks", "setting" },
+  manaSpring = { "Mana Spring Totem", "%s per 2 s x %s ticks", "setting" },
   oath = { "Oath of Light kept up", "%s x %s (8%% of base mana, once an hour: this fight's share of it)", "data" },
   favor = { "Divine Favor", "%s x %s (4%% of base mana, every 2 minutes)", "data" },
   judge = { "Seal and Judgement", "%s x %s", "assumption" },
@@ -303,7 +323,9 @@ local function fightSection(rows, S)
   local fl = set.fightLength
   local add = function(r) rows[#rows + 1] = r end
   add({ head = "The fight: " .. base.name .. ", " .. fl .. " s", anchor = "fight" })
-  add({ note = "Healing you can sustain if there is always someone to heal; mana is the limit. " ..
+  local share = E.ActiveShare(set)
+  add({ note = (share < 1 and string.format("You cast in %d%% of the fight (Time with something to heal) until your mana runs out; ", share * 100 + 0.5)
+      or "Healing you can sustain if there is always someone to heal; mana is the limit. ") ..
     "What one cast of each spell heals is worked out under the fight." })
   local manaSum = 0
   local potPlan
@@ -317,8 +339,10 @@ local function fightSection(rows, S)
           local g = E.POTION_GROUPS[it.def.group]
           local each = it.def.manaPct and (pct(it.def.manaPct, 0) .. " of " .. n0(st.manaPool)) or n0(it.manaEach)
           if it.def.manaPct and (it.bonusEach or 0) > 0 then each = each .. " + " .. n0(it.bonusEach) end
-          add({ it.def.name, string.format("%s x %s (%s: %d fit in the fight)", trim(it.n, 0), each,
-                (g and g.name or "cooldown"):lower(), part.plan.groups[it.def.group].fits), n0(it.mana), "setting",
+          add({ it.def.name, string.format("%s x %s (%s: %d fit in the fight%s)", trim(it.expected or it.n, it.expected and 2 or 0), each,
+                (g and g.name or "cooldown"):lower(), part.plan.groups[it.def.group].fits,
+                it.expected and string.format("; %d count as %s, as a fight doesn't end on the second", it.n, trim(it.expected, 2)) or ""),
+                n0(it.mana), "setting",
                 help = it.def.text .. "." .. ((it.bonusEach or 0) > 0 and string.format(
                   " With your Alchemist's Stone: +%d%%.", st.potionBonus * 100 + 0.5) or "") })
         end
@@ -389,7 +413,12 @@ local function statSection(rows, S)
   local add = function(r) rows[#rows + 1] = r end
   local h = w.healing ~= 0 and w.healing or 1
   add({ head = "Stat values" })
-  add({ note = "Each stat: the whole fight run again with that stat raised, same spell ranks. Worth = its gain / healing power's." })
+  if w.mix then
+    add({ note = "Each stat: the fight run again with that stat raised, same spell ranks, in " .. #w.mix .. " fights around yours " ..
+      "(below), and the gains averaged: one fight alone makes a mana stat worth all or nothing. Worth = its gain / healing power's." })
+  else
+    add({ note = "Each stat: the whole fight run again with that stat raised, same spell ranks. Worth = its gain / healing power's." })
+  end
   for _, stat in ipairs({ "healing", "int", "spirit", "mp5", "crit", "haste" }) do
     local step = w[stat .. "Step"] or 1
     local d = E.StatDelta(S.input, stat)
@@ -407,6 +436,7 @@ local function statSection(rows, S)
       ": " .. n1(w.base.ehps) .. " -> " .. n1(w[stat .. "Up"]) .. " HPS"
     add({ STAT_LABELS[stat], work, stat == "healing" and "1.00" or n2(w[stat] / h), "" })
   end
+  for _, r in ipairs(E.MixRows(w)) do add({ r[1], r[2], "", "" }) end
 end
 
 local function assumptionsSection(rows, S)

@@ -1,8 +1,23 @@
 # Holy Math
 
-## 2.11.1
+## 2.12.0
 
-- **Enchants without a formula item show their own icon and tooltip.** Enchant Gloves - Minor Haste showed a placeholder icon and no tooltip on the Enchants tab, because Holy Math linked the enchant's effect, not the spell an enchanter casts. The same went for the trainer enchants such as Enchant Chest - Superior Intellect, and their Wowhead links. Now they use the enchanter's spell.
+- **A simpler window: Stats, Math and Options.** Holy Math does two things: your stats, and whether an item is better or worse (item tooltips and bag arrows).
+  - **Stats** shows your playstyle (the old "Counts you as"), your HPS, what each stat is worth, where your healing comes from, and your fight: its length on the left, your mana (Mana Tide and other mana sources, potions) on the right.
+  - **Options** is a new tab with the other settings: the item tooltips and bag arrows, the action bar numbers and the minimap button. Right-click the minimap button to open it.
+  - **The Consumables and Enchants tabs are gone**, and so is **Try gear** on the Math tab. The item tooltips still split an enchanted item into Item, Enchant and Total.
+- **Enchants without a formula item link to the enchanter's spell.** Enchant Gloves - Minor Haste and trainer enchants such as Enchant Chest - Superior Intellect pointed at the enchant's effect, not the spell an enchanter casts, so they had a placeholder icon, no tooltip and the wrong Wowhead link. Now they use the enchanter's spell.
+- **Stat values for a real raid.** What each stat is worth used to assume you cast every global cooldown with nothing else going on. Now it follows raid logs (yours and the top priests' on Warcraft Logs):
+  - **Your stats as in a raid.** Warchief's Blessing and Rallying Cry of the Dragonslayer end when you enter a raid, so they're taken out of stats read in town; Arcane Intellect, Mark of the Wild and Divine Spirit are added when they aren't on you.
+  - **Time with something to heal** (Stats tab, 75% by default): a boss isn't damage every global cooldown.
+  - **Raid size** (Stats tab) sets each spell's overheal to what top priests waste in raids that size.
+  - **Blessing of Wisdom and Mana Spring Totem** count by default; the game's regen numbers leave their mana out.
+  - **Penance** is counted at three casts in four of its cooldowns, as top Disc priests manage.
+  - **Three fights, not one.** Stat values and item tooltips are the average over a shorter, your and a longer fight, so a value doesn't jump when your fight is just past a potion or a Mana Tide.
+  - **Mana and time run out together.** Holy Math splits shields and heals so your mana lasts the whole fight and ends near empty at the kill, as a healer aims to play it.
+- **Steadier values.** MP5, intellect and haste no longer swing when you move a setting a little, and haste is never worth less than nothing.
+- **No more lag in raids.** Holy Math works things out only when something needs the numbers (an item tooltip, an open bag, the window), and never in combat or during a boss fight. Bag arrows fill in a few items each frame, so opening bags no longer stutters. A raid's buffs coming and going no longer make it work everything out again.
+- **Fixed:** an active "Set:" line in an item's tooltip was counted as that item's own stats.
 
 ## 2.11.0
 

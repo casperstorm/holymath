@@ -71,6 +71,20 @@ end
 
 -- The Stats tab's "Your fight" rows (Options.lua draws them): steppers and switches.
 E.FIGHT_ROWS = {
+  { "active", "Time with something to heal",
+    "The share of the fight there's someone for you to heal. A boss isn't damage every global cooldown: " ..
+    "the top healing priests on Warcraft Logs (Dec 2026) cast about 80% of a Hyjal Summit boss and 60% " ..
+    "of Onyxia. At 100% Holy Math " ..
+    "counts you casting all the time until your mana runs out, which makes mana stats worth more than they are.",
+    "activeShare", 0.3, 1, 0.05, function(v) return string.format("%d%%", v * 100 + 0.5) end, default = 1 },
+  { "raid", "Raid size",
+    "Picking a size sets each spell's overheal (Your spells, on the Math tab) to what the top healing priests on " ..
+    "Warcraft Logs wasted in raids that size (Dec 2026: 10 = Barrow Deeps, 20 = Hyjal Summit, 40 = Onyxia; " ..
+    "5-man is a guess). Bigger raids waste more: more healers on the same people. Top players waste less than " ..
+    "most, so change a spell's overheal after this if you know yours.",
+    "raidSize", steps = E.RAID_SIZES, default = E.RAID_SIZE_DEFAULT,
+    format = function(v) return v .. "-man" end,
+    onSet = function(set, v) if E.RAID_OVERHEAL[v] then set.overheal = E.copy(E.RAID_OVERHEAL[v]) end end },
   { "pom", "Prayer of Mending bounces",
     "How many people Prayer of Mending heals before it runs out (it can jump up to 5 times).",
     "pomHits", 1, 5, 1, tostring },
@@ -83,6 +97,19 @@ E.FIGHT_ROWS = {
     "Shaman Mana Tide Totems that reach you in a fight. Each restores about 1,160 mana, " ..
     "once every 5 minutes. Set 0 if your group has no shaman.",
     "manaTidesInGroup", 0, 3, 1, tostring },
+  { "wisdom", "Blessing of Wisdom on you",
+    "A paladin's Blessing of Wisdom: 36 mana every 5 s (Greater Blessing of Wisdom; checked in a " ..
+    "Dec 2026 raid combat log). The game's regen numbers leave it out, so it counts here.",
+    "blessingOfWisdom", check = true },
+  { "spring", "Mana Spring Totem",
+    "A shaman's Mana Spring Totem in your group: 10 mana every 2 s (not while their Mana Tide is down), counted " ..
+    "for 70% of the fight: about how often its ticks reach you in raid logs. " ..
+    "The game's regen numbers leave it out, so it counts here.",
+    "manaSpring", check = true },
+  { "innervate", "Innervate on you",
+    "A druid's Innervate on you once a fight (every 6 minutes in a long one): 20 s of five times your " ..
+    "spirit regen, also while casting. Take it under half mana: at full mana it's wasted.",
+    "innervate", check = true },
   { "insp", "Count Inspiration (tank armor after crits)", function()
       local O = ns.Options
       return "Inspiration (a Holy talent) raises the tank's armor for a while after your heals crit. " ..
@@ -90,7 +117,7 @@ E.FIGHT_ROWS = {
         (O and O.hasInspiration == false and "\n\n|cffff5050You don't have the talent, so this does nothing.|r" or "")
     end, "includeInspiration", check = true, talent = "inspiration" },
 }
-E.FIGHT_SUMMARY = "the fight, Prayer of Mending bounces, Mana Tide, potions, Inspiration"
+E.FIGHT_SUMMARY = "the fight, time with something to heal, Prayer of Mending bounces, mana from others, potions, Inspiration"
 
 local function clientRow(S, key, rank)
   for _, r in ipairs(S.info and S.info.client or {}) do
@@ -401,11 +428,14 @@ local MANA_LABELS = {
   casting = { "Spirit regen while casting", "%s per 5 s x %s ticks", "game" },
   potions = { "Mana potions", "%s x %s (one every 2 minutes)", "assumption" },
   manaTide = { "Mana Tide", "%s x %s (4 ticks, one every 5 minutes)", "assumption" },
-  innervate = { "Innervate", "%s x %s", "assumption" },
+  innervate = { "Innervate", "%s x %s", "setting" },
+  blessing = { "Blessing of Wisdom", "%s per 5 s x %s ticks", "setting" },
+  manaSpring = { "Mana Spring Totem", "%s per 2 s x %s ticks", "setting" },
   powerInfusion = { "Power Infusion you cast", "%s x %s", "assumption" },
 }
 
-local LIMITS = { cooldown = "as often as its cooldown allows", mana = "until the mana is spent", time = "fills the time left" }
+local LIMITS = { cooldown = "as often as its cooldown allows", mana = "until the mana is spent", time = "fills the time left",
+                 plan = "as many as heal most with the fight's mana and time" }
 
 local function fightSection(rows, S)
   local st, t, set, w = S.st, S.t, S.input.settings, S.weights
@@ -414,7 +444,9 @@ local function fightSection(rows, S)
   local fl = set.fightLength
   local add = function(r) rows[#rows + 1] = r end
   add({ head = "The fight: " .. base.name .. ", " .. fl .. " s", anchor = "fight" })
-  add({ note = "Healing you can sustain if there is always someone to heal; mana is the limit. " ..
+  local share = E.ActiveShare(set)
+  add({ note = (share < 1 and string.format("You cast in %d%% of the fight (Time with something to heal) until your mana runs out; ", share * 100 + 0.5)
+      or "Healing you can sustain if there is always someone to heal; mana is the limit. ") ..
     "What one cast of each spell heals is worked out under the fight." })
   local manaSum = 0
   local potPlan
@@ -429,8 +461,10 @@ local function fightSection(rows, S)
           local g = E.POTION_GROUPS[it.def.group]
           local each = it.def.manaPct and (pct(it.def.manaPct, 0) .. " of " .. n0(st.manaPool)) or n0(it.manaEach)
           if it.def.manaPct and (it.bonusEach or 0) > 0 then each = each .. " + " .. n0(it.bonusEach) end
-          add({ it.def.name, string.format("%s x %s (%s: %d fit in the fight)", trim(it.n, 0), each,
-                (g and g.name or "cooldown"):lower(), part.plan.groups[it.def.group].fits), n0(it.mana), "setting",
+          add({ it.def.name, string.format("%s x %s (%s: %d fit in the fight%s)", trim(it.expected or it.n, it.expected and 2 or 0), each,
+                (g and g.name or "cooldown"):lower(), part.plan.groups[it.def.group].fits,
+                it.expected and string.format("; %d count as %s, as a fight doesn't end on the second", it.n, trim(it.expected, 2)) or ""),
+                n0(it.mana), "setting",
                 help = it.def.text .. "." .. ((it.bonusEach or 0) > 0 and string.format(
                   " With your Alchemist's Stone: +%d%%.", st.potionBonus * 100 + 0.5) or "") })
         end
@@ -501,10 +535,10 @@ local function fightSection(rows, S)
     total = total + base.pauseEff
     local fill
     for _, s in ipairs(base.steps) do if s.fill then fill = s end end
-    local text, shown = terms(base.fiveSecondCasts, base.pauseHeal, fill and fill.overheal or 0, base.pauseAegis)
+    local text, shown = terms(base.fiveSecondCasts, base.pauseHeal, base.pauseOverheal or (fill and fill.overheal) or 0, base.pauseAegis)
     worst = max(worst, abs(shown - base.pauseEff))
     add({ "Pauses to regenerate", string.format("%s s not casting x %s / %s s a cycle = %s more casts: %s",
-          n0(base.pauseTime), pct(set.imperfectPlay, 1), n1(base.pauseCycle), n1(base.fiveSecondCasts), text),
+          n0(base.pauseTime), pct(set.imperfectPlay, 1), n1(base.pauseCycleShown or base.pauseCycle), n1(base.fiveSecondCasts), text),
           n0(base.pauseEff), "assumption" })
     add({ note = "Out of mana before the fight ends: the time left is spent in cycles of waiting out the 5-second rule, " ..
           "regenerating the filler's mana and casting it. " .. pct(set.imperfectPlay, 1) ..
@@ -551,7 +585,12 @@ local function statSection(rows, S)
   local add = function(r) rows[#rows + 1] = r end
   local h = w.healing ~= 0 and w.healing or 1
   add({ head = "Stat values" })
-  add({ note = "Each stat: the whole fight run again with that stat raised, same spell ranks. Worth = its gain / healing power's." })
+  if w.mix then
+    add({ note = "Each stat: the fight run again with that stat raised, same spell ranks, in " .. #w.mix .. " fights around yours " ..
+      "(below), and the gains averaged: one fight alone makes a mana stat worth all or nothing. Worth = its gain / healing power's." })
+  else
+    add({ note = "Each stat: the whole fight run again with that stat raised, same spell ranks. Worth = its gain / healing power's." })
+  end
   for _, stat in ipairs({ "healing", "int", "spirit", "mp5", "crit", "haste" }) do
     local step = w[stat .. "Step"] or 1
     local d = E.StatDelta(S.input, stat)
@@ -570,6 +609,7 @@ local function statSection(rows, S)
       ": " .. n1(w.base.ehps) .. " -> " .. n1(w[stat .. "Up"]) .. " HPS"
     add({ STAT_LABELS[stat], work, stat == "healing" and "1.00" or n2(w[stat] / h), "" })
   end
+  for _, r in ipairs(E.MixRows(w)) do add({ r[1], r[2], "", "" }) end
 end
 
 -- Overheal per spell, in the order the Stats tab had them.
@@ -610,7 +650,7 @@ local function assumptionsSection(rows, S)
   local base = S.weights and S.weights.base
   local caps = {}
   for _, s in ipairs(base and base.steps or {}) do
-    if s.enabled and s.cap and not s.fill then caps[#caps + 1] = spellName(s.key, set) .. " every " .. E.Seconds(s.cap) .. " s" end
+    if s.enabled and s.cap and not s.fill and not s.otherRank then caps[#caps + 1] = spellName(s.key, set) .. " every " .. E.Seconds(s.cap) .. " s" end
   end
   if #caps > 0 then
     add({ "Playstyle", base.name .. ": at most " .. table.concat(caps, ", ") .. "; the rest is filler", "", "assumption" })

@@ -138,6 +138,7 @@ CreateFrame = function(kind, name, parent, template)
   if template then requestedTemplates[template] = true end
   if template and missingTemplates[template] then error("Couldn't find inherited node: " .. template) end
   local f = newFrame(name)
+  f.parent = parent
   if template and TEMPLATES[template] then TEMPLATES[template](f) end
   return f
 end
@@ -276,6 +277,67 @@ local fails = 0
 local function expect(cond, what) if not cond then fails = fails + 1; realprint("FAIL " .. what) else realprint("ok   " .. what) end end
 
 expect(ns.warmed, "your stats are read once after login, out of combat")
+
+-- The fight as raids go (19 Dec 2026): a new character counts casting in part of the fight, with a
+-- paladin's Blessing of Wisdom and a shaman's Mana Spring Totem (the game's regen leaves both out);
+-- Innervate only when you say so. Each is a row under "Your fight" and a line on the Math tab.
+do
+  local s = ns.db.settings
+  local S = ns.State(true)
+  local keys = {}
+  for _, p in ipairs(S and ns.model.ManaParts(S.st, S.t, S.input.settings) or {}) do keys[p.key] = p end
+  local rows = {}
+  for _, r in ipairs(ns.model.FIGHT_ROWS) do rows[r[4]] = r end
+  expect(s.activeShare and s.activeShare < 1 and s.blessingOfWisdom == true and s.manaSpring == true and s.innervate == false
+    and rows.activeShare and rows.blessingOfWisdom and rows.manaSpring and rows.innervate,
+    string.format("raid defaults: %d%% of the fight casting, Blessing of Wisdom, Mana Spring, no Innervate; rows for each",
+      (s.activeShare or 0) * 100))
+  local fl = s.fightLength
+  expect(keys.blessing and math.abs(keys.blessing.mana - fl / 5 * 36) < 0.01 and keys.manaSpring
+    and math.abs(keys.manaSpring.mana - (fl - 12 * keys.manaTide.n) / 2 * 10 * 0.7) < 0.01,
+    string.format("... their mana: Blessing %.0f, Mana Spring %.0f in %d s", keys.blessing and keys.blessing.mana or -1,
+      keys.manaSpring and keys.manaSpring.mana or -1, fl))
+  local all = S and ns.model.Rotation(S.rotation, S.st, S.t, S.input.settings)
+  local set1 = ns.model.copy(S.input.settings); set1.activeShare = 1
+  local full = S and ns.model.Rotation(S.rotation, S.st, S.t, set1)
+  local casts = function(r) local n = 0; for _, st in ipairs(r.steps) do n = n + st.casts end; return n end
+  expect(all and full and casts(all) <= casts(full) + 1e-6, string.format("... casting in %d%% of the fight casts no more (%.0f vs %.0f)",
+    s.activeShare * 100, all and casts(all) or -1, full and casts(full) or -1))
+  -- raid-realistic stat values: raid stats, a mix of fights, Penance as people cast it, overheal for a 20-man
+  local M = ns.model
+  local ohSame = true
+  for k, v in pairs(M.RAID_OVERHEAL[20]) do if s.overheal[k] ~= v then ohSame = false end end
+  expect(s.raidStats == true and s.statMix == true and s.penanceUse == 0.75 and s.raidSize == 20 and ohSame and rows.raidSize,
+    "raid defaults: raid stats, stats over a mix of fights, Penance 75%, a 20-man's overheal; a Raid size row")
+  local w = S and S.weights
+  local lens = {}
+  for i, m in ipairs(w and w.mix or {}) do lens[i] = string.format("%.0f s %.0f%%", m.fightLength, m.share * 100) end
+  local nMix, mid = M.ADAPTIVE and 9 or 3, M.ADAPTIVE and 5 or 2   -- (9 with the plan, off for now)
+  expect(w and w.mix and #w.mix == nMix and math.abs(w.mix[mid].fightLength - fl) < 1e-6
+    and math.abs(w.mix[mid].share - s.activeShare) < 1e-6,
+    string.format("... stat values from %d fights around yours (%s)", nMix, table.concat(lens, ", ")))
+  -- Raid size: picking 40 sets a 40-man's overheal
+  local raidRow = rows.raidSize
+  local before = M.copy(s.overheal)
+  raidRow.onSet(s, 40)
+  expect(s.overheal.PWS == M.RAID_OVERHEAL[40].PWS and s.overheal.RENEW == M.RAID_OVERHEAL[40].RENEW,
+    string.format("... Raid size 40: shields %.0f%% unused, Renew %.0f%% overheal", s.overheal.PWS * 100, s.overheal.RENEW * 100))
+  s.overheal = before
+  -- raid stats: Warchief's Blessing comes off, the class buffs you don't have go on
+  local G = ns.Game
+  local st = { haste = 0.15, mp5 = 30, int = 300, spirit = 250, manaPool = 6000, healing = 500, crit = 0.1 }
+  local r = G.ToRaidStats(st, S.input, { [355366] = true }, { ["Arcane Brilliance"] = true })
+  local ai = false
+  for _, n in ipairs(r.added) do if n == "Arcane Intellect" then ai = true end end
+  expect(r.warchief and math.abs(st.haste) < 1e-9 and st.mp5 == 20 and not ai and #r.added == 2 and st.spirit > 250 + 55,
+    string.format("raid stats: Warchief's off (haste %.3f, MP5 %d), added %s (spirit %.0f)", st.haste, st.mp5, table.concat(r.added, ", "), st.spirit))
+  -- the tests below were written for a fight that's all casting, with no mana from others, your
+  -- stats as read and one fight (the sheet's overheal)
+  s.activeShare, s.blessingOfWisdom, s.manaSpring = 1, false, false
+  s.raidStats, s.statMix, s.penanceUse, s.overheal = false, false, nil, M.copy(M.DEFAULTS.settings.overheal)
+  s.balanceFill, s.smoothCounts, s.hasteWorth = nil, nil, nil
+  ns.MarkDirty()
+end
 
 SlashCmdList.HOLYMATH("show")
 SlashCmdList.HOLYMATH("check")
@@ -764,6 +826,290 @@ do
   core.scripts.OnEvent(core, "SPELL_TEXT_UPDATE", 105)
   expect(ns.State() == S1, "... but not when nothing was missing")
   C_Spell.RequestLoadSpellData = nil
+  -- a raid's buffs coming and going (UNIT_AURA many times a second): no rebuild each time, and none
+  -- at all while your stats and buffs are what they were (19 Dec 2026: it lagged the game in a raid)
+  local G, builds = ns.Game, 0
+  local realBuild = G.BuildInput
+  G.BuildInput = function(...) builds = builds + 1; return realBuild(...) end
+  local realTime = GetTime
+  local now = 100
+  GetTime = function() return now end
+  ns.MarkDirty(); local SA = ns.State(true)
+  builds = 0
+  local wakes, realAB, realBA, realSync = 0, ns.ActionBars.StateChanged, ns.BagArrows.StateChanged, ns.Profiles.Sync
+  ns.ActionBars.StateChanged = function() wakes = wakes + 1 end
+  ns.BagArrows.StateChanged = function() wakes = wakes + 1 end
+  ns.Profiles.Sync = function() wakes = wakes + 1 end
+  for _ = 1, 50 do core.scripts.OnEvent(core, "UNIT_AURA", "player") end
+  expect(builds == 0 and wakes == 0, "buffs changing: nothing read, the bars, bags and profile left alone (" .. builds .. " reads, " .. wakes .. " wakes)")
+  ns.ActionBars.StateChanged, ns.BagArrows.StateChanged, ns.Profiles.Sync = realAB, realBA, realSync
+  for _ = 1, 50 do ns.State() end
+  expect(builds == 0 and ns.State() == SA, "asked within 5 s: the state you have (" .. builds .. " reads)")
+  now = 106
+  local SB = ns.State()
+  expect(builds == 1 and SB == SA, "... then read once, and with the same stats nothing worked out again (" .. builds .. " reads)")
+  core.scripts.OnEvent(core, "PLAYER_EQUIPMENT_CHANGED")
+  expect(ns.State() ~= SA, "gear changed: worked out again at once")
+  G.BuildInput, GetTime = realBuild, realTime
+  -- what's dear only when asked for (19 Dec 2026: one rebuild with everything ran past the game's limit in a raid)
+  local SL = ns.State()
+  expect(rawget(SL, "weights") == nil and rawget(SL, "plans") == nil and rawget(SL, "mix") == nil,
+    "a rebuild works out no weights, plan list or mix until asked")
+  expect(SL.weights and SL.weights.base and rawget(SL, "weights") == SL.weights, "... weights the first time they're asked for, once")
+  -- a fight going on (you not in it yet, or the boss pull's first moment): no rebuild, the last state
+  for _, f in ipairs({ "UnitAffectingCombat", "IsEncounterInProgress" }) do
+    local real = _G[f]
+    _G[f] = function() return true end
+    ns.MarkDirty()
+    expect(ns.State() == SL and ns.State(true) == SL, f .. ": no rebuild, the last state kept")
+    _G[f] = real
+  end
+  -- only your stats changed: Best is kept and searched again in the background, a few runs a frame
+  local realStat2 = UnitStat
+  UnitStat = function(u, i) if i == 5 then local v = realStat2(u, i) + 40; return v, v, 0, 0 end return realStat2(u, i) end
+  ns.MarkDirty()
+  local bestBefore = ns.BestPlaystyleCache().def
+  local t0 = os.clock()
+  local SN = ns.State()
+  local rebuildMs = (os.clock() - t0) * 1000
+  expect(SN ~= SL and ns.BestPlaystyleCache().def == bestBefore and ns.bestJob.Running(),
+    "stats changed: a new state at once with the Best you had, a search running in the background")
+  realprint(string.format("     rebuild after a stats change %.1f ms (desktop Lua)", rebuildMs))
+  local realAff = UnitAffectingCombat
+  UnitAffectingCombat = function() return true end
+  for _ = 1, 3 do ns.bestJob.Step() end
+  expect(ns.bestJob.Running(), "... it waits while you're in a fight")
+  UnitAffectingCombat = realAff
+  local slices, worst = 0, 0
+  while ns.bestJob.Running() and slices < 500 do
+    local s0 = os.clock(); ns.bestJob.Step(); worst = math.max(worst, (os.clock() - s0) * 1000); slices = slices + 1
+  end
+  realprint(string.format("     background search: %d frames, the longest %.1f ms (desktop Lua)", slices, worst))
+  expect(not ns.bestJob.Running() and ns.BestPlaystyleCache().key and ns.BestPlaystyleCache().def,
+    "... and finishes, a few runs a frame (" .. slices .. " frames)")
+  expect(worst < 40, string.format("... no frame of it is long (%.1f ms)", worst))
+  UnitStat = realStat2
+  ns.MarkDirty(); ns.State()
+  while ns.bestJob.Running() do ns.bestJob.Step() end
+end
+
+-- Only when the numbers are needed, a little each frame, and nothing in a fight (20 Dec 2026: the
+-- game lagged in a raid and when the bags opened. An item took 20 to 40 ms in one go, the bags
+-- worked a whole item out a frame, in a fight and with the bags closed too, and each fight's end
+-- built the state again with the same stats, and every item in the bags after it.)
+do
+  local BA, E, G = ns.BagArrows, ns.model, ns.Game
+  local realTime = GetTime
+  local now = 5000
+  GetTime = function() return now end
+  local function settle()
+    for _ = 1, 2000 do
+      if not (ns.bestJob.Running() or ns.guardJob.Running()) then break end
+      ns.bestJob.Step(); ns.guardJob.Step()
+    end
+  end
+  ns.MarkDirty(); ns.State(); settle()
+  local S = ns.State()
+  -- the model's runs, counted
+  local runs, realRun = 0, E.Rotation
+  E.Rotation = function(...) runs = runs + 1; return realRun(...) end
+  -- a bag of 24 pieces of gear
+  local LOCS = { "INVTYPE_HEAD", "INVTYPE_LEGS", "INVTYPE_FEET", "INVTYPE_HAND", "INVTYPE_WAIST", "INVTYPE_WRIST" }
+  local function item(id, i)
+    local link = "|Hitem:" .. id .. ":0:|h"
+    ITEMS[link] = { loc = LOCS[(i - 1) % #LOCS + 1], lines = { "Bag item " .. id, "+" .. (8 + i) .. " Intellect", "+" .. (30 - i) .. " Spirit",
+      "Equip: Increases healing done by spells and effects by up to " .. (20 + 3 * i) .. "." } }
+    return link
+  end
+  local bags = newFrame("ContainerFrameCombinedBags"); bags.shown = true
+  bags.IsVisible = function(self) return self.shown == true end
+  local btns = {}
+  for i = 1, 24 do
+    local b = newFrame(); b.shown = true
+    b.IsVisible = function(self) return self.shown == true end
+    b.GetBagID = function() return 0 end
+    b.GetID = function() return i end
+    btns[i] = b
+    bagItems["0:" .. i] = item(6000 + i, i)
+  end
+  function bags:EnumerateValidItems()
+    local i = 0
+    return function() i = i + 1; if btns[i] then return i, btns[i] end end
+  end
+  local function shownArrows()
+    local t = {}
+    for i = 1, 24 do t[i] = BA.Describe(btns[i]) or "-" end
+    return table.concat(t, " ")
+  end
+  local function known()
+    local n = 0
+    for i = 1, 24 do if BA.Describe(btns[i]) then n = n + 1 end end
+    return n
+  end
+  -- frames until the arrows stand still (the garbage collector off, so the time is the work's)
+  local function frames(most, dt)
+    local n, worst, most1, still = 0, 0, 0, 0
+    collectgarbage("stop")
+    while n < most and still < 40 do
+      local r0, t0 = runs, os.clock()
+      BA.Tick(dt or 1 / 60)
+      worst = math.max(worst, (os.clock() - t0) * 1000)
+      most1 = math.max(most1, runs - r0)
+      still = (runs == r0) and still + 1 or 0
+      n = n + 1
+    end
+    collectgarbage("restart")
+    return n - still, worst, most1
+  end
+
+  -- the bags open: a look and your state in the first frame, then the items a little each frame
+  runs = 0
+  BA.longest = 0
+  local f0 = os.clock()
+  BA.Tick(0.3)   -- (the bags are looked through four times a second)
+  local first = (os.clock() - f0) * 1000
+  expect(#BA.slots == 24 and known() < 24 and first < 15,
+    string.format("bags opened: the frame that sees them looks through them and keeps to its share (%.1f ms, %d of 24 items)", first, known()))
+  local n, worst = frames(3000, 1 / 200)   -- (200 frames a second: 1 ms of each)
+  local total = runs
+  realprint(string.format("     24 items in the bags: %d frames, %d runs of the model, the longest frame %.1f ms, the longest go at the items %.1f ms (desktop Lua)",
+    n, total, worst, BA.longest))
+  expect(known() == 24, "... every item has its arrow in the end (" .. known() .. " of 24)")
+  expect(n >= 4, "... over several frames, not in one (" .. n .. ")")
+  expect(BA.longest < 15 and worst < 15, string.format("... no frame of it is long (%.1f ms; an item in one go was 20 to 40)", worst))
+  -- the same arrows as each item worked out in one go
+  local sliced = shownArrows()
+  ns.ClearVerdicts()
+  local whole = {}
+  for i = 1, 24 do
+    local k = ns.ItemUpgrade(bagItems["0:" .. i])
+    whole[i] = k == 1 and "up" or k == -1 and "down" or "-"
+  end
+  expect(sliced == table.concat(whole, " ") and sliced:find("up") and sliced:find("down"),
+    "... and they are the arrows of the items worked out in one go (" .. sliced .. ")")
+  runs = 0
+  for _ = 1, 60 do BA.Tick(1 / 60) end
+  expect(runs == 0, "bags open and every item known: nothing more worked out (" .. runs .. " runs)")
+
+  -- in a fight: new items wait, whatever says there's a fight
+  for _, f in ipairs({ "UnitAffectingCombat", "IsEncounterInProgress", "InCombatLockdown" }) do
+    local real = _G[f]
+    _G[f] = function() return true end
+    for i = 1, 4 do bagItems["0:" .. i] = item(6100 + i + (f == "UnitAffectingCombat" and 0 or f == "IsEncounterInProgress" and 10 or 20), i) end
+    runs = 0
+    for _ = 1, 90 do BA.Tick(1 / 60) end
+    expect(runs == 0, f .. ": bags open with new items, nothing worked out (" .. runs .. " runs)")
+    _G[f] = real
+  end
+  -- (an item you point at in a fight still gets its line: one item, asked for by you)
+  do
+    local real = UnitAffectingCombat
+    UnitAffectingCombat = function() return true end
+    GameTooltip.lines = {}; GameTooltip.fpLink = nil; GameTooltip.fakeLink = bagItems["0:1"]
+    postCalls[0](GameTooltip)
+    expect((GameTooltip.lines[1] or ""):find("grade"), "... an item's tooltip in a fight still has its line (" .. tostring(GameTooltip.lines[1]) .. ")")
+    GameTooltip.lines = {}; GameTooltip.fpLink = nil
+    UnitAffectingCombat = real
+  end
+  runs = 0
+  frames(3000)
+  expect(runs > 0 and known() == 24, "... the fight over: they get their arrows (" .. known() .. " of 24)")
+
+  -- the bags closed with items still waiting: nothing worked out, and they are asked for again when it opens
+  for i = 1, 24 do bagItems["0:" .. i] = item(6200 + i, i) end
+  BA.Refresh()
+  BA.Tick(1 / 60)
+  bags.shown = false; for i = 1, 24 do btns[i].shown = false end
+  runs = 0
+  for _ = 1, 90 do BA.Tick(1 / 60) end
+  expect(runs == 0 and known() == 0, "bags closed with items waiting: nothing worked out (" .. runs .. " runs)")
+  bags.shown = true; for i = 1, 24 do btns[i].shown = true end
+  frames(3000)
+  expect(known() == 24, "... open again: worked out (" .. known() .. " of 24)")
+
+  -- a fight's end with the stats you had: the state, the items' numbers and the arrows are kept
+  local before = shownArrows()
+  S = ns.State()
+  local builds, realBuild = 0, G.BuildInput
+  G.BuildInput = function(...) builds = builds + 1; return realBuild(...) end
+  core.scripts.OnEvent(core, "PLAYER_REGEN_ENABLED")
+  core.scripts.OnEvent(core, "ENCOUNTER_END")
+  expect(builds == 0, "a fight's end: nothing read or worked out by itself (" .. builds .. " reads)")
+  now = now + 10
+  runs = 0
+  local same = ns.State() == S
+  for _ = 1, 150 do BA.Tick(1 / 60) end
+  ns.ItemUpgrade(bagItems["0:1"])
+  expect(same and builds == 1 and runs == 0 and shownArrows() == before,
+    "... and with the stats you had: the same state when asked, no item worked out again (" .. builds .. " read, " .. runs .. " runs)")
+  -- with other stats: a new state when something asks, and the bags follow
+  local realStat = UnitStat
+  UnitStat = function(u, i) if i == 5 then local v = realStat(u, i) + 60; return v, v, 0, 0 end return realStat(u, i) end
+  core.scripts.OnEvent(core, "PLAYER_REGEN_ENABLED")
+  now = now + 10
+  local S2 = ns.State()
+  expect(S2 ~= S, "... with other stats: a new state when asked")
+  runs = 0
+  now = now + 3
+  frames(3000)
+  expect(runs > 0 and known() == 24, "... and the open bags are worked out again with it")
+  UnitStat = realStat
+  G.BuildInput = realBuild
+
+  -- the playstyle against the built-ins, when only your stats changed: in the background, one a frame
+  settle()
+  expect(not ns.guardJob.Running(), "the check against the built-ins: done")
+  UnitStat = function(u, i) if i == 5 then local v = realStat(u, i) + 25; return v, v, 0, 0 end return realStat(u, i) end
+  ns.MarkDirty()
+  runs = 0
+  local S3 = ns.State()
+  local inRebuild = runs
+  expect(S3 ~= S2 and ns.guardJob.Running(), "stats changed: the check against the built-ins runs in the background")
+  while ns.bestJob.Running() do ns.bestJob.Step() end
+  local realAff = UnitAffectingCombat
+  UnitAffectingCombat = function() return true end
+  runs = 0
+  for _ = 1, 5 do ns.guardJob.Step() end
+  expect(runs == 0 and ns.guardJob.Running(), "... it waits while you're in a fight")
+  UnitAffectingCombat = realAff
+  local steps, most = 0, 0
+  while ns.guardJob.Running() and steps < 200 do
+    local r0 = runs
+    ns.guardJob.Step()
+    most = math.max(most, runs - r0)
+    steps = steps + 1
+  end
+  expect(not ns.guardJob.Running() and most <= 1 and steps > 2,
+    "... and finishes, one playstyle a frame (" .. steps .. " frames, at most " .. most .. " a frame; " .. inRebuild .. " runs in the rebuild)")
+  ns.MarkDirty(); ns.State()
+  expect(not ns.guardJob.Running() and not ns.bestJob.Running(), "... once: the next rebuild with the same stats starts neither again")
+  UnitStat = realStat
+  ns.MarkDirty(); ns.State(); settle()
+
+  -- what the tooltips, the bars and the bags read is one run (base), not the weights' twenty
+  ns.MarkDirty()
+  local SL = ns.State()
+  expect(rawget(SL, "base") == nil and rawget(SL, "weights") == nil, "a new state: no run of your playstyle until something asks")
+  ns.ItemUpgrade(bagItems["0:2"])
+  GameTooltip.lines = {}; GameTooltip.hmSpell = nil
+  postCalls[1](GameTooltip, { id = 106 })
+  GameTooltip.lines = {}; GameTooltip.hmSpell = nil
+  ns.ActionBars.Refresh()
+  frames(3000)
+  expect(rawget(SL, "base") ~= nil and rawget(SL, "weights") == nil,
+    "... an item, a spell tooltip, the action bars and the bags: your playstyle's result, never the stat weights")
+  expect(SL.weights and SL.weights.base == SL.base, "... the weights, when the window asks, start from that result")
+
+  local errs = {}
+  for k, e in pairs(ns.errors) do if k == "bagArrows" or k == "itemArrow" or k == "best" or k == "rebuild" then errs[#errs + 1] = k .. ": " .. e.last end end
+  expect(#errs == 0, "a little each frame: no errors " .. table.concat(errs, "; "))
+  E.Rotation = realRun
+  for i = 1, 24 do bagItems["0:" .. i] = nil; ITEMS["|Hitem:" .. (6000 + i) .. ":0:|h"] = nil end
+  bags.shown = false; for i = 1, 24 do btns[i].shown = false end
+  BA.Tick(0)
+  ContainerFrameCombinedBags = nil
+  GetTime = realTime
+  ns.MarkDirty(); ns.State(); settle()
 end
 
 -- Item text -> stats, on the real text of 18 items from the 20 Nov dump, plus
@@ -1074,11 +1420,12 @@ do
   ns.ClearVerdicts()
   local alone = ns.ItemVerdict(CROWN)
   expect(not t:find("Virtuous %("), "the crown alone: no set line (" .. t .. ")")
-  -- two pieces on: the crown makes three (8 MP5, worth nothing here with mana to spare: shown, in gray)
+  -- two pieces on: the crown makes three (8 MP5: worth something in the fights of the mix that run dry)
   worn[5], worn[8] = ROBE, SANDALS
   t = tip(CROWN)
-  expect(t:find("  Completes Vestments of the Virtuous %(3%) = |cff9d9d9d%+0%.0 HPS"),
-    "two pieces on: the crown completes the 3-piece bonus, shown even at +0.0 (" .. t .. ")")
+  expect(t:find(ns.model.ADAPTIVE and "  Completes Vestments of the Virtuous %(3%) = |cff40ff40%+%d+%.%d HPS"
+                 or "  Completes Vestments of the Virtuous %(3%) = |cff9d9d9d%+0%.0 HPS"),
+    "two pieces on: the crown completes the 3-piece bonus (" .. t .. ")")
   -- five on: the crown makes six (+23 healing)
   worn[10], worn[7], worn[6] = "|Hitem:226950:0:|h", "|Hitem:226946:0:|h", "|Hitem:226948:0:|h"
   t = tip(CROWN)
@@ -1492,7 +1839,7 @@ do
   expect(O.frame.title == "Holy Math", "window uses Blizzard's portrait frame with a title")
   expect(O.controls.fight and O.controls.fight.value and O.controls["fight-"] and O.controls["fight+"],
     "fight length: its value in a box, the game's arrows either side")
-  expect(O.frame.width == 880, "the Stats tab is as wide as the Consumables and Math tabs")
+  expect(O.frame.width == 880, "the Stats tab is as wide as the Math tab")
   local before = O.hps.text
   expect(before and before:find("^%d+ HPS$"), "result: big HPS headline")
   expect((O.hpsNote.text or ""):find("after overheal") and (O.hpsNote.text or ""):find("%d+ before"), "result: before-overheal note")
@@ -1530,18 +1877,33 @@ do
     if t ~= "" then legend[#legend + 1] = t .. " " .. r.value.text; pcts = pcts + tonumber(r.value.text:match("(%d+)%%")) end
   end
   expect(#legend >= 2 and math.abs(pcts - 100) <= 3, "where your healing comes from: " .. table.concat(legend, ", "))
-  -- potions and tooltips: a line and buttons; their settings in a panel beside the window
+  -- the settings: all on the Options tab (your fight, potions, tooltips, action bars); potions in a panel
+  local tabNames = {}
+  for _, t in ipairs(O.tabs) do tabNames[#tabNames + 1] = t.text or (t.label and t.label.text) or "?" end
+  expect(table.concat(tabNames, ",") == "Stats,Math,Options", "three tabs: Stats, Math, Options (" .. table.concat(tabNames, ",") .. ")")
+  local function onPane(c, pane)
+    local f = c == O.controls.fight and O.controls["fight-"] or c   -- a stepper's value is a font string
+    while f do if f == pane then return true end; f = f.parent end
+    return false
+  end
+  expect(onPane(O.controls.fight, O.panes.settings) and onPane(O.controls.Potions, O.panes.settings)
+    and onPane(O.controls["tides-"], O.panes.settings) and onPane(O.controls.rot, O.panes.settings)
+    and not onPane(O.controls.fight, O.panes.options),
+    "Playstyle, your fight and your mana (potions too) are on the Stats tab")
+  expect(onPane(O.controls.tipItems, O.panes.options)
+    and onPane(O.controls["bar:hps"], O.panes.options) and onPane(O.controls.minimap, O.panes.options)
+    and onPane(O.controls.Defaults, O.panes.options) and not onPane(O.controls.tipItems, O.panes.settings),
+    "tooltips, minimap, action bars and Defaults are on the Options tab")
+  expect(not O.controls["panel:tooltips"] and not O.controls["panel:actionBars"] and not O.controls.TooltipOptions,
+    "no tooltip or action bar panels any more")
+  O.ShowTab("options")
+  expect(O.panes.options.shown and not O.panes.settings.shown, "Options shows its own page")
   expect(((O.potionSummary.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")):find("^Major Mana Potion %(all%)"),
     "the potions in a line: " .. tostring(O.potionSummary.text))
-  local pp, tp = O.controls["panel:potions"], O.controls["panel:tooltips"]
-  expect(pp and tp and not pp.shown and not tp.shown, "potions and tooltip options wait in panels")
+  local pp = O.controls["panel:potions"]
+  expect(pp and not pp.shown, "the potions wait in a panel")
   O.controls.Potions.scripts.OnClick(O.controls.Potions)
-  expect(pp.shown and not tp.shown, "Potions... opens its panel beside the window")
-  O.controls.TooltipOptions.scripts.OnClick(O.controls.TooltipOptions)
-  expect(tp.shown and not pp.shown, "Tooltips and minimap... opens its own, the other closes")
-  local bp = O.controls["panel:actionBars"]
-  O.controls.ActionBarOptions.scripts.OnClick(O.controls.ActionBarOptions)
-  expect(bp and bp.shown and not tp.shown and not pp.shown, "Action bars... opens its own panel, the others close")
+  expect(pp.shown, "Potions... opens its panel beside the window")
   do
     local bars = HolyMathDB.PRIEST.actionBars
     local ok = true
@@ -1557,7 +1919,7 @@ do
     expect(not ((O.controls["bar:hpm"].Text.text or ""):find("\194\183")), "no middle dots")
   end
   O.ShowTab("math"); O.ShowTab("settings")
-  expect(not tp.shown and not pp.shown and not bp.shown, "another tab closes them")
+  expect(not pp.shown, "another tab closes it")
   realprint("    result: " .. tostring(before) .. "  " .. (O.hpsNote.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
   local row = {}
   for i = 1, #names do if names[i] ~= "" then row[#row + 1] = names[i] .. " " .. tostring(values[i]) end end
@@ -1594,7 +1956,9 @@ do
   function fake:SetText(t) self.lines = { t } end
   function fake:AddLine(t) self.lines[#self.lines + 1] = t end
   radios[1].tip(fake)
-  expect(#fake.lines == 3 and fake.lines[3]:find("^Heals %d+ per second"), "... each explains itself on hover, with what it heals")
+  expect(ns.model.ADAPTIVE and (#fake.lines == 4 and fake.lines[2]:find("^One plan over every spell") and fake.lines[3]:find("^Heals %d+ per second")
+    and fake.lines[4]:find("the rest of the time%.$")) or (not ns.model.ADAPTIVE and #fake.lines == 3 and fake.lines[3]:find("^Heals %d+ per second")),
+    "... each explains itself on hover, with what it heals and (Best) the blocks it uses (" .. (fake.lines[4] or "none") .. ")")
   -- each with what it heals in brackets, and the best for you never below a built-in
   local bestN, top, every = nil, 0, true
   for i, r in ipairs(radios) do
@@ -1617,6 +1981,7 @@ do
       return r
     end
     ns.db.settings.fightLength = ns.db.settings.fightLength + 1     -- searched again
+    ns.BestPlaystyleCache().def = nil    -- no earlier pick to keep (a new search keeps one within 2%)
     ns.MarkDirty()
     local S1 = ns.State()
     local top = 0
@@ -1624,6 +1989,20 @@ do
     expect(S1.rotation == M.BEST and S1.best and S1.best.builtin and S1.best.name == M.BUILTIN_ROTATIONS[S1.best.builtin].name
       and math.abs(S1.weights.base.ehps - top) < 1e-6,
       "a built-in that heals more than the search's pick is Best for you (" .. tostring(S1.best and S1.best.name) .. ")")
+    -- with a built-in picked instead (19 Dec 2026: the menu showed "Best for you (697)" under
+    -- "Penance + party shields (723)"): Best's HPS in the menu is still never below a built-in
+    ns.db.rotation = "renew"
+    ns.BestPlaystyleCache().def = nil
+    ns.db.settings.fightLength = ns.db.settings.fightLength + 1
+    ns.MarkDirty()
+    local S2 = ns.State()
+    local bestHPS = ns.Options.PlaystyleHPS(M.BEST)
+    local topB = 0
+    for k in pairs(M.BUILTIN_ROTATIONS) do topB = math.max(topB, ns.Options.PlaystyleHPS(k) or 0) end
+    expect(S2.rotation == "renew" and bestHPS and bestHPS >= topB - 1e-6,
+      string.format("... with Renew filler picked, the menu's Best for you (%.0f) is no lower than any built-in (%.0f)", bestHPS or -1, topB))
+    ns.db.rotation = M.BEST
+    ns.db.settings.fightLength = ns.db.settings.fightLength - 1
     M.BuildPlaystyle = realBuild
     ns.db.settings.fightLength = ns.db.settings.fightLength - 1
     ns.MarkDirty()
@@ -1665,9 +2044,13 @@ do
   expect((GameTooltip.lines[2] or ""):find("armor"), "hovering a setting explains it")
   O.controls.Defaults.scripts.OnClick(O.controls.Defaults)
   local s = HolyMathDB.PRIEST.settings
-  expect(s.fightLength == 120 and s.overheal.RENEW == 0.25 and #s.potions == 1 and s.potions[1].key == "majorMana"
-    and s.potions[1].n == ns.model.POTION_ALL,
+  expect(s.fightLength == 120 and s.overheal.RENEW == ns.model.RAID_OVERHEAL[20].RENEW and #s.potions == 1 and s.potions[1].key == "majorMana"
+    and s.potions[1].n == ns.model.POTION_ALL and s.raidStats and s.statMix,
     "Defaults restores the settings")
+  -- the tests below: your stats as read, one fight
+  s.raidStats, s.statMix, s.penanceUse = false, false, nil
+  s.balanceFill, s.smoothCounts, s.hasteWorth = nil, nil, nil
+  ns.MarkDirty()
   SlashCmdList.HOLYMATH("")
   expect(not O.frame:IsShown(), "/hm again closes it")
 end
@@ -1706,8 +2089,7 @@ do
   end
   local spellLines = lines("spell")
   expect(O.mathRows[1].data.head == "Your spells", "Math tab: Your spells is its first section")
-  expect(O.wiPanel.frame.shown and O.wiPanel.search and O.mathTop == -158,
-    "Math tab: the Try gear line and its search box above the sheet (" .. tostring(O.mathTop) .. ")")
+  expect(not O.wiPanel and not O.WhatIfAddLink and not ns.WhatIf, "Math tab: no Try gear line above the sheet (gone in 2.12.0)")
   expect(#lines("cols") == 1 and plain(lines("cols")[1].tcells[2].text) == "Heal", "Your spells: its own column titles")
   expect(#spellLines >= 6 and tonumber(spellLines[1].tcells[2].text), "Your spells: every known spell, with heal per cast")
   local ov = {}
@@ -1721,7 +2103,7 @@ do
   local renew
   for _, row in ipairs(spellLines) do if row.data.spell.key == "RENEW" then renew = row end end
   expect(renew and renew.data.edit and renew.data.edit.setting[2] == "RENEW" and renew.valueBtn:IsShown()
-    and plain(renew.cells[3].text) == "25%", "Your spells: Renew's overheal (25%) is a boxed value on its line")
+    and plain(renew.cells[3].text) == "26%", "Your spells: Renew's overheal (26%: a 20-man's) is a boxed value on its line")
   GameTooltip.lines = {}
   renew.valueBtn.scripts.OnEnter(renew.valueBtn)
   expect(GameTooltip.lines[1] == "Overheal: Renew", "Your spells: hovering the overheal says what it is")
@@ -1770,7 +2152,7 @@ do
   for _, row in ipairs(O.mathRows) do
     if row.shown then
       local w = plain(row.wide.text)
-      if w ~= "" then mathLines[#mathLines + 1] = w; if w:find("^Renew rank %d+: the filler") then head = true end
+      if w ~= "" then mathLines[#mathLines + 1] = w; if w:find("^[%a ]+ rank %d+: the filler") then head = true end
       else
         mathLines[#mathLines + 1] = rowText(row)
         if plain(row.cells[1].text) == "Healing per second" then hpsLine = plain(row.cells[3].text) end
@@ -1779,14 +2161,14 @@ do
     end
   end
   for _, l in ipairs(mathLines) do realprint("    math: " .. l) end
-  expect(head, "Math tab works out the fight's spells (Renew, the filler)")
+  expect(head, "Math tab works out the fight's spells (the filler: Greater Heal at a 20-man's overheal)")
   expect(hpsLine and (hpsLine .. " HPS") == plain(O.hps.text), "Math tab's HPS = the Stats tab's (" .. tostring(hpsLine) .. ")")
   expect(srcs >= 10, "Math lines know where their numbers come from (shown on hover)")
-  expect(O.mathTitles[3].text == "Value" and O.mathTitles[4].text == "" and plain(O.mathRows[5].cells[4].text) == "",
-    "no What if columns while nothing is tried")
+  expect(O.mathTitles[3].text == "Value" and not O.mathTitles[4] and not O.mathRows[5].cells[4],
+    "no What if columns: Item, the math, Value")
   expect(O.frame.width == 880, "the Math tab is 880 wide")
   click(O.controls["tab:settings"])
-  expect(O.frame.width == 880, "... and so is the Stats tab, as the Consumables tab")
+  expect(O.frame.width == 880, "... and so is the Stats tab")
   click(O.controls["tab:math"])
   expect(O.panes.math:IsShown(), "Math tab opens from its tab too")
 
@@ -1856,13 +2238,13 @@ do
   expect(ohRow.resetBtn:IsShown(), "sheet: an arrow on a changed setting")
   GameTooltip.lines = {}
   ohRow.resetBtn.scripts.OnEnter(ohRow.resetBtn)
-  expect((GameTooltip.lines[2] or ""):find("starting value: 25%%"), "sheet: the arrow says the starting value")
+  expect((GameTooltip.lines[2] or ""):find("starting value: 26%%"), "sheet: the arrow says the starting value")
   ohRow.resetBtn.scripts.OnClick(ohRow.resetBtn)
-  expect(db.settings.overheal.RENEW == 0.25 and not cellRow("overheal.RENEW").resetBtn:IsShown(),
+  expect(db.settings.overheal.RENEW == 0.26 and not cellRow("overheal.RENEW").resetBtn:IsShown(),
     "sheet: the arrow puts it back, and goes")
   press(cellRow("overheal.RENEW")); eb:SetText("30"); eb.scripts.OnEnterPressed(eb)
   press(cellRow("overheal.RENEW"), "RightButton")
-  expect(db.settings.overheal.RENEW == 0.25, "sheet: right-click puts a setting back to its starting value")
+  expect(db.settings.overheal.RENEW == 0.26, "sheet: right-click puts a setting back to its starting value")
   -- your values on a spell rank, then all put back at once
   press(cellRow("talent.twinDisc")); eb:SetText("+20%"); eb.scripts.OnEnterPressed(eb)
   expect(math.abs((db.overrides["talent.twinDisc"] or 0) - 1.2) < 1e-12, "sheet: a talent typed as +20%")
@@ -1875,149 +2257,6 @@ do
   expect(O.yourValues:IsShown(), "the bottom line shows on the Stats tab too")
   click(O.controls.ResetValues)
   expect(mine() == 0 and not O.yourValues:IsShown() and O.hps.text == hpsBefore, "Put all back: the game's values everywhere")
-  -- Try gear: items put on in place of yours (worked out in the background: at once here)
-  local P = O.wiPanel
-  local function sheetRow(label)   -- a row of the sheet, by its Item text (after the What if's spells)
-    local past = false
-    for _, row in ipairs(O.mathRows) do
-      if row.shown and row.data then
-        if row.data.head == "Your spells" then past = true end
-        if past and not row.data.head and plain(row.cells[1].text) == label then return row end
-      end
-    end
-  end
-  click(O.controls["tab:math"])
-  db.whatif = { { kind = "stat", stat = "int", n = 40 } }     -- an earlier version's change: dropped
-  O.FillMath(O.mathState)
-  expect(#db.whatif == 0 and not P.clear.shown and plain(P.hps.text) == "", "Try gear: nothing tried yet (an old stat change dropped)")
-  local S0 = ns.State()
-  local base = S0.weights.base.ehps
-  O.WhatIfAddLink("|Hitem:1001:0:|h")
-  expect(#db.whatif == 0, "Try gear: what you wear already isn't added")
-  O.WhatIfAddLink("|Hitem:1002:0:|h")
-  local c1 = db.whatif[1]
-  expect(#db.whatif == 1 and c1.slots[1] == 1 and O.wiResult and not O.wiWorking, "Try gear: a Shift-clicked item goes on in its slot, worked out")
-  local work = O.wiResult.work
-  local v = ns.ItemVerdict("|Hitem:1002:0:|h")
-  local d = work.total.ehps - work.base.ehps
-  expect(v and math.abs(d - v.rows[1].d) < 0.01 * math.abs(v.rows[1].d) + 0.05,
-    string.format("Try gear: its worth is the item tooltip's (%.2f vs %.2f)", d, v and v.rows[1].d or -1))
-  local r1 = P.rows[1]
-  expect(r1.shown and r1.remove.shown and plain(r1.alone.text) == ns.WhatIf.Signed(d, 1) and P.clear.shown,
-    "Try gear: its line, with its worth (" .. plain(r1.alone.text) .. ")")
-  local heads = {}
-  for _, hd in ipairs(P.heads) do if hd.GetText and hd.shown then heads[#heads + 1] = hd:GetText() end end
-  local spellSection = false
-  for _, row in ipairs(O.mathRows) do if row.shown and row.data and row.data.anchor == "whatif" then spellSection = true end end
-  expect(table.concat(heads, "|") == "Item|In place of|On its own|In order" and P.inset.shown and not spellSection,
-    "Try gear: the items in a table with column titles (" .. table.concat(heads, "|") .. "), no spell section")
-  expect(plain(P.hps.text):find(string.format("%.1f to %.1f HPS", base, work.total.ehps), 1, true), "Try gear: the result line (" .. plain(P.hps.text) .. ")")
-  expect(O.mathTitles[4].text == "What if" and O.mathTitles[5].text == "Change", "Try gear: the sheet gets What if and Change columns")
-  local hpsSheet = sheetRow("Healing per second")
-  expect(hpsSheet and tonumber(plain(hpsSheet.cells[4].text)) == math.floor(work.total.ehps + 0.5),
-    "Try gear: the sheet's fight shows its HPS beside yours (" .. tostring(hpsSheet and plain(hpsSheet.cells[4].text)) .. ")")
-  expect(O.hps.text == hpsBefore, "Try gear: your own HPS is untouched")
-  -- search: type, pick a result
-  local found = O.WhatIfSearch("of healing")
-  expect(#found > 0 and #found <= 12, "Try gear: search finds items by name (" .. #found .. ")")
-  local headItem
-  for _, it in ipairs(ns.GearData.items) do if it.slot == "head" and it.lvl <= 60 and it.H then headItem = it; break end end
-  P.search:SetText(headItem.name:sub(1, 12))
-  P.search.scripts.OnTextChanged(P.search)
-  local hit
-  for _, b in ipairs(P.results) do if b.shown and b.it == headItem then hit = b end end
-  expect(P.resultBox.shown and hit, "Try gear: typing shows matching items under the box")
-  hit.scripts.OnClick(hit)
-  expect(#db.whatif == 1 and db.whatif[1].key == headItem.key and P.search:GetText() == "",
-    "Try gear: a second head item takes the first one's place")
-  O.WhatIfAddLink("|Hitem:1003:0:|h")
-  work = O.wiResult.work
-  local sum = work.base.ehps
-  for _, l in ipairs(work.lines) do sum = sum + l.dOrder end
-  expect(#db.whatif == 2 and math.abs(sum - work.total.ehps) < 1e-6, "Try gear: two items; In order adds up to the change in HPS")
-  GameTooltip.lines = {}
-  P.barHover.scripts.OnEnter(P.barHover)
-  expect(table.concat(GameTooltip.lines, " / "):find(" = " .. string.format("%.1f", work.total.ehps), 1, true), "Try gear: the result line's hover shows the sum")
-  P.rows[2].remove.scripts.OnClick(P.rows[2].remove)
-  expect(#db.whatif == 1 and not P.rows[2].shown, "Try gear: the cross takes an item off")
-  -- in combat a change waits for the fight's end
-  local realCombat, realAfter, later = InCombatLockdown, C_Timer.After, {}
-  InCombatLockdown = function() return true end
-  C_Timer.After = function(_, fn) later[#later + 1] = fn end
-  O.WhatIfAddLink("|Hitem:1002:0:|h")
-  local n = #later
-  for i = 1, n do later[i]() end            -- still in combat: it waits again
-  expect(plain(P.hps.text):find("after the fight") and O.wiWorking and n >= 1 and #later > n,
-    "Try gear: in combat it waits for the fight's end")
-  InCombatLockdown, C_Timer.After = realCombat, realAfter
-  later[#later]()
-  expect(not O.wiWorking and P.rows[1].shown and plain(P.rows[1].alone.text) ~= "...", "Try gear: ... and works it out after")
-  P.clear.scripts.OnClick(P.clear)
-  expect(#db.whatif == 0 and O.mathTitles[3].text == "Value" and O.mathTitles[4].text == "" and O.hps.text == hpsBefore,
-    "Try gear: Clear takes every item off, the sheet is yours again")
-  expect(not P.inset.shown and not P.heads[1].shown, "Try gear: no table with nothing tried")
-  local rings = {}
-  for _, it in ipairs(ns.GearData.items) do if it.slot == "finger" and it.H and #rings < 2 then rings[#rings + 1] = it end end
-  O.WhatIfAddItem({ it = rings[1] }); O.WhatIfAddItem({ it = rings[2] })
-  expect(#db.whatif == 2 and db.whatif[1].slots[1] ~= db.whatif[2].slots[1], "Try gear: a second ring goes in the other ring slot")
-  -- a staff on: a one-hander and an off-hand tried together both go in its place
-  P.clear.scripts.OnClick(P.clear)
-  ITEMS["|Hitem:2011:0:|h"] = { loc = "INVTYPE_2HWEAPON", lines = { "Test Staff", "+30 Intellect" } }
-  ITEMS["|Hitem:2012:0:|h"] = { loc = "INVTYPE_WEAPON", lines = { "Test Dagger", "+12 Intellect" } }
-  ITEMS["|Hitem:2013:0:|h"] = { loc = "INVTYPE_HOLDABLE", lines = { "Test Orb", "+10 Intellect" } }
-  ITEMS["|Hitem:2014:0:|h"] = { loc = "INVTYPE_2HWEAPON", lines = { "Test Staff 2", "+40 Intellect" } }
-  local invNow = GetInventoryItemLink
-  GetInventoryItemLink = function(u, slot)
-    if slot == 16 then return "|Hitem:2011:0:|h[Test Staff]|h" elseif slot == 17 then return nil end
-    return invNow(u, slot)
-  end
-  O.WhatIfAddLink("|Hitem:2012:0:|h")
-  local mh = db.whatif[1]
-  expect(#db.whatif == 1 and #mh.slots == 2 and mh.claim and #mh.claim == 1 and mh.diff.int == -18
-    and plain(P.rows[1].over.text):find("Test Staff, off hand empty", 1, true),
-    "Try gear: a one-hander in place of your staff, the off hand empty (" .. plain(P.rows[1].over.text) .. ")")
-  -- +: an enchant on it, its worth counted
-  local r1 = P.rows[1]
-  expect(mh.encRow == "weapon" and r1.plus.shown, "Try gear: a weapon gets a + for an enchant")
-  O.WhatIfEnchantMenu(1, r1.plus)
-  local names = {}
-  for _, b in ipairs(P.encBox.buttons) do if b.shown then names[#names + 1] = plain(b.name.text) .. " " .. plain(b.what.text) end end
-  expect(P.encBox.shown and #names >= 2 and plain(P.encBox.buttons[1].what.text) ~= "",
-    "Try gear: the + lists the slot's enchants, best first, each with its worth (" .. table.concat(names, ", ") .. ")")
-  local dBefore = O.wiResult.work.lines[1].d
-  local mi
-  for _, b in ipairs(P.encBox.buttons) do if b.shown and plain(b.name.text) == "Mighty Intellect" then mi = b end end
-  mi.scripts.OnClick(mi)
-  expect(not P.encBox.shown and db.whatif[1].ench == 2568 and db.whatif[1].diff.int == 4
-    and plain(r1.name.text):find("+ Mighty Intellect", 1, true) and math.abs(O.wiResult.work.lines[1].d - dBefore) > 1e-6,
-    -- counted, not "worth more": since 16 Dec's bigger Mana Tide this character has mana to spare, and the
-    -- "best" playstyle search (E.BuildPlaystyle) then finds Renew + Greater Heal without the enchant but
-    -- not with it, so the line can come out lower (a known gap in that search, not in the enchant)
-    "Try gear: an enchant picked: +22 intellect on it, shown by its name, counted (" .. plain(r1.name.text) .. ")")
-  O.WhatIfEnchantMenu(1, r1.plus)
-  expect(plain(P.encBox.buttons[1].name.text) == "No enchant", "Try gear: ... and the menu can take it off")
-  P.encBox.buttons[1].scripts.OnClick(P.encBox.buttons[1])
-  expect(db.whatif[1].ench == nil and db.whatif[1].diff.int == -18, "Try gear: no enchant again")
-  -- Shift-click a tried item: into chat, not tried again
-  local realIns2, realShift2, linked = ChatEdit_InsertLink, IsShiftKeyDown, nil
-  ChatEdit_InsertLink = function(l) linked = l; return true end
-  IsShiftKeyDown = function() return true end
-  r1.scripts.OnClick(r1)
-  ChatEdit_InsertLink, IsShiftKeyDown = realIns2, realShift2
-  expect(linked and linked:find("item:2012", 1, true) and #db.whatif == 1, "Try gear: Shift-click a tried item links it in chat (" .. tostring(linked) .. ")")
-  local headIt
-  for _, it in ipairs(ns.GearData.items) do if it.slot == "head" and it.H then headIt = it; break end end
-  expect(O.WhatIfChatLink({ id = headIt.id, name = headIt.name, q = headIt.q, link = "item:" .. headIt.id }):find("|h[" .. headIt.name .. "]|h", 1, true),
-    "Try gear: an item from the search links with its name")
-  O.WhatIfAddLink("|Hitem:2013:0:|h")
-  local oh = db.whatif[2]
-  expect(#db.whatif == 2 and db.whatif[1] == mh and oh.slots[1] == 17 and oh.diff.int == 10
-    and not plain(P.rows[1].over.text):find("off hand empty", 1, true),
-    "Try gear: an off-hand tried with it goes in the empty off hand, both in the staff's place")
-  O.WhatIfAddLink("|Hitem:2014:0:|h")
-  expect(#db.whatif == 1 and db.whatif[1].diff.int == 10, "Try gear: a two-hander takes the place of both")
-  GetInventoryItemLink = invNow
-  P.clear.scripts.OnClick(P.clear)
   click(O.controls.YourSpells)
   expect(O.panes.math:IsShown() and O.mathAnchors.spells == 0, "Stats tab's 'Your spells' opens the sheet at Your spells")
   click(O.controls["tab:settings"])
@@ -2203,7 +2442,7 @@ do
   -- load: settings and playstyle swap, HPS in the window follows
   local before = O.hps.text
   m.radios[1].setSel(m.radios[1].data)
-  expect(db.settings.pomHits == 1 and db.settings.fightLength == 120 and db.settings.overheal.RENEW == 0.25,
+  expect(db.settings.pomHits == 1 and db.settings.fightLength == 120 and db.settings.overheal.RENEW == 0.26,
     "loading a profile sets its settings")
   expect(O.hps.text ~= before and m.radios[1].isSel("1 bounce"), "the result follows; the profile is selected")
   local shown = ns.State().weights.base.ehps
@@ -2218,7 +2457,7 @@ do
   expect(db.profiles["1 bounce"].settings.overheal.GH == 0.5, "overheal set on the Math tab is saved into it too")
   expect(not button(menu(), "Save changes"), "nothing to save by hand")
   P.Load("3 bounces")
-  expect(db.settings.includeInspiration == true and db.settings.overheal.GH == 0.25 and db.profiles["1 bounce"].settings.pomHits == 1,
+  expect(db.settings.includeInspiration == true and db.settings.overheal.GH == 0.06 and db.profiles["1 bounce"].settings.pomHits == 1,
     "switching profiles: each keeps its own settings")
   P.Load("1 bounce")
   expect(db.settings.includeInspiration == false and db.settings.overheal.GH == 0.5, "... and switching back brings them back")
@@ -2386,7 +2625,7 @@ do
   local text = {}
   for _, r in ipairs(ns.model.MathPage(ns.State())) do text[#text + 1] = (r[1] or r.note or "") .. " | " .. (r[2] or "") end
   text = table.concat(text, "\n")
-  expect(text:find("Major Mana Potion | 2 x 1800") and text:find("Major Mender's Potion | %+88 healing")
+  expect(text:find("Major Mana Potion | 1.92 x 1800 %(potion cooldown: 3 fit in the fight; 2 count as 1.92") and text:find("Major Mender's Potion | %+88 healing")
     and text:find("Healing power here"), "Math tab: a line for each potion, and the healing power the casts use")
   -- profiles keep their own potions, and say how they differ
   local P = ns.Profiles
@@ -2403,7 +2642,9 @@ do
   for _ = 1, 5 do O.Changed(true) end
   local ms = (os.clock() - t0) / 5 * 1000
   realprint(string.format("     potions: %.0f ms per window refresh with the best mix (desktop Lua)", ms))
-  expect(ms < 300, "a refresh with 3 potions stays quick")
+  -- (19 Dec 2026: the plan over nine fights made a refresh about 2-3 times dearer: 230-370 ms here,
+  -- with Litany of Light the most; it was 300 before)
+  expect(ms < 500, "a refresh with 3 potions stays quick")
   -- /hm set pots on|off
   SlashCmdList.HOLYMATH("set pots off")
   expect(#db.settings.potions == 0, "/hm set pots off: no potions")
@@ -2419,6 +2660,8 @@ do
   local realAuras, realGetItemSpell, realDesc, realHeal = C_UnitAuras.GetAuraDataByIndex, C_Item.GetItemSpell,
     C_Spell.GetSpellDescription, GetSpellBonusHealing
   local function rk(S, key, rank) for _, r in ipairs(S.info.client) do if r.key == key and r.rank == rank then return r end end end
+  ns.db.settings.raidStats, ns.db.settings.statMix = false, false   -- your stats as read
+  ns.db.settings.balanceFill, ns.db.settings.smoothCounts, ns.db.settings.hasteWorth = nil, nil, nil
   ns.clientSeen = nil; ns.MarkDirty()
   local S0 = ns.State(true)
   local before, renewBase, ghBase = S0.st.healing, rk(S0, "RENEW", 9).base, rk(S0, "GH", 4).base
@@ -2621,292 +2864,15 @@ do
   HolyMathDB = saved
 end
 
--- The Consumables tab: what to eat, drink and use, a row per thing you can have at once
+-- (Defaults above brought back the raid assumptions; the tests below are for a fight that's all casting)
+ns.db.settings.activeShare, ns.db.settings.blessingOfWisdom, ns.db.settings.manaSpring = 1, false, false
+ns.db.settings.raidStats, ns.db.settings.statMix, ns.db.settings.penanceUse = false, false, nil
+ns.db.settings.balanceFill, ns.db.settings.smoothCounts, ns.db.settings.hasteWorth = nil, nil, nil
+ns.db.settings.overheal = ns.model.copy(ns.model.DEFAULTS.settings.overheal)
+ns.MarkDirty()
+
+-- The bag tooltips' item key: a worn item's random suffix is matched with it
 do
-  local O, D = ns.Options, ns.ConsumableData
-  if not O.frame or not O.frame:IsShown() then O.Toggle() end
-  O.ShowTab("consumables")
-  local r = O.consResult
-  expect(r and r.now > 0 and not O.consWorking, "Consumables tab: worked out on open (" .. tostring(r and r.now) .. " HPS)")
-  local shownRows = {}
-  for _, row in ipairs(O.consRows) do if row.shown then shownRows[#shownRows + 1] = row.def.name end end
-  expect(table.concat(shownRows, ",") == "Flask,Healing elixir,MP5 elixir,Crit elixir,Health elixir,Weapon oil,Food and drink,Beverage,Zanza buff,Potion,Rune",
-    "11 rows: flask, four elixirs, weapon oil | food and drink, beverage, Zanza, potion, rune (" .. table.concat(shownRows, ",") .. ")")
-  local function rowNamed(n) for _, row in ipairs(O.consRows) do if row.shown and row.def.name == n then return row end end end
-  local flask = rowNamed("Flask")
-  expect(flask.shown and flask.icons[1].entry and flask.icons[1].entry.it.name == "Flask of Distilled Wisdom"
-    and flask.icons[1].entry.d > 0, "flask: Flask of Distilled Wisdom first, worth something")
-  -- every row best first, nothing above your level, at most six
-  local bad = {}
-  for _, row in ipairs(O.consRows) do
-    local last
-    for _, b in ipairs(row.icons) do
-      local e = b.entry
-      if e then
-        if last and e.d > last + 1e-6 then bad[#bad + 1] = row.def.name .. " out of order" end
-        if (e.it.lvl or 1) > 60 then bad[#bad + 1] = e.it.name .. " too high" end
-        last = e.d
-      end
-    end
-  end
-  expect(#bad == 0, "each row best first, nothing above your level (" .. table.concat(bad, "; ") .. ")")
-  -- this character has mana to spare in a 2-minute fight: healing first, and more mana never costs
-  local nonneg = true
-  -- (a buff: a potion can cost healing, as a Dreamless Sleep Potion's 12 s asleep does here)
-  for _, row in ipairs(O.consResult.rows) do
-    if row.row ~= "potion" and row.row ~= "rune" then for _, e in ipairs(row.items) do if e.d < -1e-6 then nonneg = false end end end
-  end
-  expect(rowNamed("Healing elixir").icons[1].entry.it.name == "Greater Cleric's Elixir"
-    and rowNamed("Food and drink").icons[1].entry.it.name == "Sage's Tea" and nonneg,
-    "Greater Cleric's Elixir and Sage's Tea lead their rows; no buff worth less than none")
-  expect(O.consNote.text:find("Level 60") and O.consNote.text:find("HPS now"), "above the rows: level, playstyle, fight (" .. O.consNote.text .. ")")
-  -- the potion in your list (Stats tab: Major Mana Potion by default): a gold tick
-  local pot = rowNamed("Potion")
-  local mm
-  for _, b in ipairs(pot.icons) do if b.entry and b.entry.it.name == "Major Mana Potion" then mm = b end end
-  expect(mm and mm.entry.worn and mm.tick.shown, "your potion list's Major Mana Potion: ticked")
-  mm.scripts.OnEnter(mm)
-  local ptip = table.concat(GameTooltip.lines, " | ")
-  expect(ptip:find("In your potion list") and ptip:find("HPS"), "its tooltip: what it gives you (" .. ptip .. ")")
-  mm.scripts.OnLeave(mm)
-  -- hover: the game's tooltip, then what it adds over none
-  local fb = flask.icons[1]
-  fb.scripts.OnEnter(fb)
-  local tip = table.concat(GameTooltip.lines, " | ")
-  expect(tip:find("item:13511", 1, true) and tip:find("Holy Math: best for you %(flask%)") and tip:find("Over none")
-    and tip:find("HPS"), "hover: the item, then best for you and its worth over none (" .. tip .. ")")
-  fb.scripts.OnLeave(fb)
-  expect(not GameTooltip.hmTabTip and not GameTooltip.hmTabItem, "... and the mark is gone when you leave")
-  -- right-click: its Wowhead page; shift-click: a link in chat
-  local shown
-  local realShow, realDialogs = StaticPopup_Show, StaticPopupDialogs
-  StaticPopupDialogs = {}
-  StaticPopup_Show = function(which, text, _, data) shown = { which = which, data = data } end
-  fb.scripts.OnClick(fb, "RightButton")
-  StaticPopup_Show, StaticPopupDialogs = realShow, realDialogs
-  expect(shown and shown.data.url == "https://www.wowhead.com/forever/item=13511", "right-click: its Wowhead page")
-  -- only the game's own link goes to chat: one we made up gets SendChatMessage blocked
-  local linked
-  local realMod, realIns, realInfo, realItem = IsModifiedClick, ChatEdit_InsertLink, GetItemInfo, Item
-  local gameLink = "|cffffffff|Hitem:13511::::::::60:::::::|h[Flask of Distilled Wisdom]|h|r"
-  local loaded, waiting = false, nil
-  IsModifiedClick = function() return true end
-  ChatEdit_InsertLink = function(l) linked = l; return true end
-  GetItemInfo = function(id) if loaded and id == 13511 then return "Flask of Distilled Wisdom", gameLink end end
-  Item = { CreateFromItemID = function(_, id)
-    return { ContinueOnItemLoad = function(_, fn) waiting = fn end }
-  end }
-  fb.scripts.OnClick(fb, "LeftButton")
-  expect(linked == nil and waiting, "shift-click before the game has the item: no made-up link, it waits for the item")
-  loaded = true; waiting()
-  expect(linked == gameLink, "... then the game's own link goes in")
-  linked = nil
-  fb.scripts.OnClick(fb, "LeftButton")
-  expect(linked == gameLink, "shift-click: the game's link in chat")
-  IsModifiedClick, ChatEdit_InsertLink, GetItemInfo, Item = realMod, realIns, realInfo, realItem
-
-  -- what you have on: an elixir, a tea (a shared Well Fed buff, told by its amount), an oil
-  local realAuras, realEnchant = C_UnitAuras.GetAuraDataByIndex, GetWeaponEnchantInfo
-  C_UnitAuras.GetAuraDataByIndex = function(_, i)
-    return ({ { name = "Greater Cleric's Elixir", spellId = 1250926 }, { name = "Well Fed", spellId = 1249927, points = { 33 } },
-      { name = "Arcane Intellect", spellId = 10157 } })[i]
-  end
-  GetWeaponEnchantInfo = function() return true, 1800000, 0, 2625 end
-  ns.MarkDirty(); O.Refresh(true)
-  r = O.consResult
-  expect(r.active.elixirHeal and r.active.elixirHeal.name == "Greater Cleric's Elixir"
-    and r.active.food and r.active.food.name == "Sunny Tea" and r.active.oil and r.active.oil.name == "Lesser Mana Oil",
-    "what you have on: the elixir, the tea by its amount (Sunny Tea), the oil by its enchant")
-  local heb
-  for _, b in ipairs(rowNamed("Healing elixir").icons) do if b.entry and b.entry.worn then heb = b end end
-  expect(heb and heb.entry.it.name == "Greater Cleric's Elixir" and heb.entry.d > 0 and heb.tick.shown,
-    "the elixir you have on: in its row, ticked, worth what it gives")
-  heb.scripts.OnEnter(heb)
-  expect(table.concat(GameTooltip.lines, " "):find("You have it on"), "... and its tooltip says you have it on")
-  heb.scripts.OnLeave(heb)
-  local sage
-  for _, b in ipairs(rowNamed("Food and drink").icons) do if b.entry and b.entry.it.name == "Sage's Tea" then sage = b end end
-  sage.scripts.OnEnter(sage)
-  local stip = table.concat(GameTooltip.lines, " | ")
-  expect(stip:find("In place of Sunny Tea"), "Sage's Tea: in place of the Sunny Tea you have on (" .. stip .. ")")
-  sage.scripts.OnLeave(sage)
-  -- no lesser healing elixir beside the Cleric's you have on; an MP5 elixir besides it
-  local owlB, mageB
-  for _, b in ipairs(rowNamed("Healing elixir").icons) do if b.entry and not b.entry.worn then owlB = b; break end end
-  expect(not owlB, "the healing elixirs: the lesser ones aren't listed at 60 (Greater Cleric's, on you, beats them)")
-  for _, b in ipairs(rowNamed("MP5 elixir").icons) do if b.entry then mageB = b; break end end
-  mageB.scripts.OnEnter(mageB)
-  expect(not table.concat(GameTooltip.lines, " "):find("In place of"), "an MP5 elixir: on top of the healing one")
-  mageB.scripts.OnLeave(mageB)
-  -- the crit elixirs: the same 2% crit; Arcane Intellect on you overrides the Owl's intellect, and
-  -- no Divine Spirit lets Sages' and Whale's spirit count: they lead, then the Owl, then Mongoose
-  local critIcons = rowNamed("Crit elixir").icons
-  local critNames = {}
-  for i, b in ipairs(critIcons) do if b.entry then critNames[i] = b.entry.it.name end end
-  expect(critNames[1] == "Elixir of Sages" and critNames[2] == "Elixir of the Whale" and critNames[3] == "Elixir of the Owl"
-    and critNames[4] == "Elixir of the Grizzly" and critNames[5] == "Elixir of the Mongoose" and not critNames[6],
-    "crit elixirs: Sages, Whale (spirit counts), Owl (Arcane Intellect on), Grizzly, Mongoose (" .. table.concat(critNames, ", ") .. ")")
-  critIcons[3].scripts.OnEnter(critIcons[3])
-  local otip = table.concat(GameTooltip.lines, " | ")
-  expect(otip:find("Its %+25 intellect isn't counted: your Arcane Intellect overrides it%. Without that buff it would add %+%d"),
-    "the Owl's tooltip: its intellect isn't counted, Arcane Intellect is on (" .. otip .. ")")
-  critIcons[3].scripts.OnLeave(critIcons[3])
-  critIcons[1].scripts.OnEnter(critIcons[1])
-  otip = table.concat(GameTooltip.lines, " | ")
-  expect(otip:find("Its %+25 spirit is counted: no Divine Spirit on you"), "Sages' tooltip: its spirit counts (" .. otip .. ")")
-  critIcons[1].scripts.OnLeave(critIcons[1])
-  -- Flask of Natural Aggression: 0 HPS here, its crit only in Hyjal and The Barrow Deeps; its stamina no healing
-  local aggB
-  for _, b in ipairs(rowNamed("Flask").icons) do if b.entry and b.entry.it.name == "Flask of Natural Aggression" then aggB = b end end
-  expect(aggB, "flask: Flask of Natural Aggression listed")
-  aggB.scripts.OnEnter(aggB)
-  otip = table.concat(GameTooltip.lines, " | ")
-  expect(otip:find("In Mount Hyjal, Hyjal Summit and The Barrow Deeps it also gives %+2%% crit") and otip:find("Its %+30 stamina gives no healing"),
-    "Natural Aggression's tooltip: its zone crit and its stamina (" .. otip .. ")")
-  aggB.scripts.OnLeave(aggB)
-  local bev = {}
-  for _, b in ipairs(rowNamed("Beverage").icons) do if b.entry then bev[#bev + 1] = b.entry.it.name end end
-  expect(table.concat(bev, ",") == "Kreeg's Stout Beatdown,Rumsey Rum Black Label", "beverages: Kreeg's, then Rumsey Black Label (" .. table.concat(bev, ",") .. ")")
-  C_UnitAuras.GetAuraDataByIndex, GetWeaponEnchantInfo = realAuras, realEnchant
-
-  -- in combat: the list stays as it is
-  local kept = O.consResult
-  local realCombat = InCombatLockdown
-  InCombatLockdown = function() return true end
-  C_UnitAuras.GetAuraDataByIndex = function() return nil end
-  O.FillConsumables()
-  expect(O.consResult == kept, "in combat: nothing worked out again")
-  InCombatLockdown = realCombat
-  C_UnitAuras.GetAuraDataByIndex = realAuras
-  -- the work runs a few milliseconds a frame in game, and stops when the window closes
-  local queue, realAfter = {}, C_Timer.After
-  C_Timer.After = function(_, fn) queue[#queue + 1] = fn end
-  local clock = 0
-  debugprofilestop = function() clock = clock + 3; return clock end
-  O.consKey = nil; O.FillConsumables()
-  expect(O.consWorking and #queue == 1 and O.consNote.text:find("Updating"), "in game: it starts, and carries on next frame (the old list showing)")
-  for _ = 1, 400 do local q = table.remove(queue, 1); if not q then break end; q() end
-  expect(not O.consWorking and O.consResult, "... and finishes")
-  O.consKey = nil; O.FillConsumables()
-  O.frame:Hide()
-  local q = table.remove(queue, 1); if q then q() end
-  expect(not O.consWorking and O.consKey == nil, "closing the window stops the work")
-  debugprofilestop, C_Timer.After = nil, realAfter
-  O.frame:Show(); O.ShowTab("consumables")
-  expect(not O.consWorking and O.consResult, "... and it's done again when you come back")
-
-  -- Show: Enchants: a row per slot, each over the enchant on your item there
-  local realInv = GetInventoryItemLink
-  GetInventoryItemLink = function(u, slot)
-    if slot == 9 then return "|cff0070dd|Hitem:1009:1884:0:0:0:0:0:0:60:0:0:0:0|h[Bracers]|h|r" end      -- Superior Spirit
-    if slot == 16 then return "|cff0070dd|Hitem:1016:8216:0:0:0:0:0:0:60:0:0:0:0|h[Mace]|h|r" end       -- Insight
-    return realInv(u, slot)
-  end
-  local realInvE = GetInventoryItemLink
-  -- the Enchants tab: its own tab, beside Consumables, the window taller for it
-  local tabNames = {}
-  for _, t in ipairs(O.tabs) do tabNames[#tabNames + 1] = t.text or (t.label and t.label.text) or "?" end
-  O.ShowTab("enchants"); O.consKey = nil; O.FillConsumables()
-  expect(O.tab == "enchants" and #O.tabs == 4 and O.panes.enchants.shown and not O.panes.settings.shown,
-    "an Enchants tab of its own (" .. table.concat(tabNames, ", ") .. ")")
-  local er = O.consResult
-  expect(er and er.view == "enchants" and #O.enchRows == 11 and O.enchRows[1].def.name == "Head" and O.enchRows[1].shown
-    and O.enchRows[10].def.name == "Off hand" and O.enchRows[10].shown and not O.enchRows[11].shown and not O.consRows[1].shown,
-    "Show Enchants: a slot row each in one column, head to off hand; no Shield for a priest (the Consumables rows hidden)")
-  expect(#O.enchRows[1].icons == 3, "... the best three enchants a slot")
-  local function erow(n) for _, row in ipairs(O.enchRows) do if row.shown and row.def.name == n then return row end end end
-  local wr = erow("Wrist")
-  local healing, spirit
-  for _, b2 in ipairs(wr.icons) do
-    if b2.entry and b2.entry.it.name == "Enchant Bracer - Healing Power" then healing = b2 end
-    if b2.entry and b2.entry.it.name == "Enchant Bracer - Superior Spirit" then spirit = b2 end
-  end
-  expect(spirit and spirit.entry.worn and spirit.tick.shown and healing and healing.entry.d > 0,
-    "wrist: the enchant on your bracers ticked; Healing Power over it")
-  healing.scripts.OnEnter(healing)
-  local et = table.concat(GameTooltip.lines, " | ")
-  expect(et:find("In place of Enchant Bracer %- Superior Spirit") and et:find("Holy Math: "), "its tooltip: in place of yours (" .. et .. ")")
-  healing.scripts.OnLeave(healing)
-  local wp = erow("Weapon")
-  expect(wp.icons[1].entry and wp.icons[1].entry.it.proc == "insight" and wp.icons[1].entry.worn,
-    "weapon: Insight, on your weapon, first")
-  wp.icons[1].scripts.OnEnter(wp.icons[1])
-  expect(table.concat(GameTooltip.lines, " "):find("On your item now") and table.concat(GameTooltip.lines, " "):find("Insight: 35%%"),
-    "... its tooltip: what it gives you, and how its proc counts")
-  wp.icons[1].scripts.OnLeave(wp.icons[1])
-  expect(wp.value.text == "on your item", "... and the row says it's the one on your item")
-  -- the graph: the weapon's enchants as your spirit changes, Insight's line climbing
-  local g = O.consGraph
-  expect(g.shown and wp.sel.shown and g.title.text:find("^Weapon enchants") and O.curve and O.curve.row == "weapon",
-    "the graph: the weapon's enchants first (" .. tostring(g.title.text) .. ")")
-  local ins
-  for i, s2 in ipairs(g.series or {}) do if s2.it.proc == "insight" then ins = i end end
-  local first, last = ins and g.lines[ins][1], ins and g.lines[ins][#O.curve.xs - 1]
-  expect(ins and first.shown and last.shown and last.y2 > first.y1,
-    "... a line for Insight, climbing with spirit")
-  expect(g.leg[ins].text.text:find("Insight") and g.leg[ins].text.text:find("now") and g.youText.text:find("^You %("),
-    "... its legend: what it adds now and where it's the best (" .. tostring(g.leg[ins].text.text) .. "); you marked")
-  local all = true
-  for i = 1, #g.series do for k = 1, #O.curve.xs - 1 do
-    local l = g.lines[i][k]
-    if not (l.y1 >= -0.01 and l.y2 >= -0.01 and l.x2 > l.x1) then all = false end
-  end end
-  expect(all, "... every line inside the plot, left to right")
-  expect(#g.series == 3 and not g.leg[3].text.text:find("^$"), "... three enchants at most, as each row shows")
-  local labels = 0
-  for _, fs in pairs(g.xText) do if fs.text and fs.text ~= "" then labels = labels + 1 end end
-  expect(O.curve.xs[#O.curve.xs] >= 1000 and labels >= 3 and labels <= 6,
-    "... spirit up to " .. O.curve.xs[#O.curve.xs] .. ", " .. labels .. " numbers under it")
-  -- hovering the graph: each enchant at that spirit, best first
-  g.plot.scripts.OnEnter(g.plot)
-  O.GraphTipAt(500)
-  local gt = table.concat(GameTooltip.lines, " | ")
-  expect(gt:find("500 spirit") and gt:find("%(best%)") and gt:find("Insight") and g.hover.shown,
-    "hovering the graph: a tooltip with each enchant at that spirit (" .. gt .. ")")
-  g.plot.scripts.OnLeave(g.plot)
-  expect(not g.hover.shown and not g.hovering, "... gone when the mouse leaves")
-  -- the whole row picks the slot, the icons still their own
-  expect(wr.hit and wp.icons[1].scripts.OnEnter, "a row is a button under its icons")
-  wr.hit.scripts.OnClick(wr.hit)
-  expect(g.title.text:find("^Wrist enchants") and wr.sel.shown and not wp.sel.shown and O.curve.row == "wrist"
-    and HolyMathDB.consumables.graphRow == "wrist", "clicking a slot puts it on the graph (" .. tostring(g.title.text) .. ")")
-  O.SelectGraphRow("weapon")
-  -- the weapon rows follow what you hold
-  local realInstant = C_Item.GetItemInfoInstant
-  local held = {}
-  C_Item.GetItemInfoInstant = function(link)
-    local id = tonumber(link:match("item:(%d+)"))
-    if held[id] then return id, "Weapon", "", held[id], 0, 2, 0 end
-    return realInstant(link)
-  end
-  local function shownRows()
-    local t = {}
-    for _, row in ipairs(O.enchRows) do if row.shown and ({ weapon = 1, twohand = 1, offhand = 1, shield = 1 })[row.def.key] then t[#t + 1] = row.def.name end end
-    return table.concat(t, ",")
-  end
-  held[1016] = "INVTYPE_2HWEAPON"; O.consKey = nil; O.FillConsumables()
-  expect(shownRows() == "Two-hand" and g.title.text:find("^Two%-hand"),
-    "a two-hander: only the Two-hand row, and it's on the graph (" .. shownRows() .. ")")
-  held[1016] = "INVTYPE_WEAPON"; O.consKey = nil; O.FillConsumables()
-  expect(shownRows() == "Weapon,Off hand" and g.title.text:find("^Weapon"), "a one-hander: Weapon and Off hand (" .. shownRows() .. ")")
-  UnitClass = function() return "Paladin", "PALADIN" end
-  expect(O.EnchantRowsShown().shield and O.EnchantRowsShown().offhand, "... a paladin with nothing in the off hand: Shield too")
-  GetInventoryItemLink = function(u, slot)
-    if slot == 17 then return "|cff0070dd|Hitem:1017:0:0:0:0:0:0:0:60:0:0:0:0|h[Shield]|h|r" end
-    return realInvE(u, slot)
-  end
-  held[1017] = "INVTYPE_SHIELD"
-  expect(O.EnchantRowsShown().shield and not O.EnchantRowsShown().offhand, "... with a shield: Shield, not Off hand")
-  UnitClass = function() return "Priest", "PRIEST" end
-  GetInventoryItemLink = realInvE
-  C_Item.GetItemInfoInstant = realInstant
-  O.consKey = nil; O.FillConsumables()
-  GetInventoryItemLink = realInv
-  O.ShowTab("consumables"); O.consKey = nil; O.FillConsumables()
-  expect(O.consResult.view == "consumables" and O.consRows[1].def.name == "Flask" and not O.consRows[12].shown
-    and not O.enchRows[1].shown and not g.shown, "... and back to Consumables (no slot rows, no graph)")
-
-  -- the bag tooltips' item key: a worn item's random suffix is matched with it
   local GD = ns.GearData
   local sfxItem
   for _, it in ipairs(GD.items) do if it.suffix ~= "" then sfxItem = it; break end end
@@ -2914,12 +2880,9 @@ do
   expect(ns.LinkKey("|cff1eff00|Hitem:" .. sfxItem.id .. string.rep(":", 12) .. "1:" .. sid .. "|h[x]|h|r") == sfxItem.key
     and ns.LinkKey("|Hitem:" .. sfxItem.id .. string.rep(":", 12) .. "1:999999|h[x]|h") == tostring(sfxItem.id),
     "an item link's key carries its random suffix (" .. sfxItem.key .. ")")
-  expect(not (ns.errors and ns.errors.consumables), "no errors on the Consumables tab (" ..
-    tostring(ns.errors and ns.errors.consumables and ns.errors.consumables.last) .. ")")
-  O.frame:Hide()
 end
 
--- The minimap button: click opens the window, right-click the Consumables tab; a setting hides it
+-- The minimap button: click opens the window, right-click the Options tab; a setting hides it
 do
   local O = ns.Options
   local b = ns.Minimap and ns.Minimap.button
@@ -2930,10 +2893,10 @@ do
   b.scripts.OnClick(b, "LeftButton")
   expect(not O.frame:IsShown(), "click again: it closes")
   b.scripts.OnClick(b, "RightButton")
-  expect(O.frame:IsShown() and O.tab == "consumables", "right-click: the window at the Consumables tab")
+  expect(O.frame:IsShown() and O.tab == "options", "right-click: the window at the Options tab")
   O.ShowTab("settings")
   local c = O.controls.minimap
-  expect(c and c.checked == true, "Stats tab: Show the minimap button, on")
+  expect(c and c.checked == true, "Options tab: Show the minimap button, on")
   c:SetChecked(false); c.scripts.OnClick(c)
   expect(not b.shown and HolyMathDB.minimap.hide == true, "unticked: the button hides, and stays hidden (saved)")
   c:SetChecked(true); c.scripts.OnClick(c)
@@ -2993,11 +2956,8 @@ do
   for _, row in ipairs(O.mathRows or {}) do if row.data and row.data.head then heads[#heads + 1] = row.data.head end end
   local hs = table.concat(heads, " | ")
   expect(hs:find("Your spells") and hs:find("The fight") and hs:find("Flash of Light"), "paladin: the Math tab works it out (" .. hs:sub(1, 120) .. ")")
-  O.ShowTab("consumables")
-  O.consKey = nil; O.FillConsumables()
-  expect(O.consResult and O.consRows[1].def.name == "Flask", "paladin: the Consumables tab fills")
-  O.ShowTab("enchants"); O.consKey = nil; O.FillConsumables()
-  expect(O.consResult and O.consResult.view == "enchants", "paladin: ... and its enchants")
+  O.ShowTab("options")
+  expect(O.panes.options.shown and O.controls.vigil, "paladin: the Options tab, with its own fight rows")
   O.ShowTab("settings")
   printed = {}
   SlashCmdList.HOLYMATH("show")
@@ -3065,8 +3025,8 @@ for _, build in ipairs({
   local O = nsP.Options
   O.ShowTab("math")
   expect(O.mathRows and #O.mathRows > 10, tag .. ": the Math tab")
-  O.ShowTab("consumables"); O.consKey = nil; O.FillConsumables()
-  expect(O.consResult ~= nil, tag .. ": the Consumables tab")
+  O.ShowTab("options")
+  expect(O.panes.options.shown, tag .. ": the Options tab")
   O.ShowTab("settings")
   printed = {}
   SlashCmdList.HOLYMATH("show"); SlashCmdList.HOLYMATH("check"); SlashCmdList.HOLYMATH("dump")

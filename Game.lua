@@ -201,6 +201,73 @@ end
 G.INSIGHT_ENCHANT, G.INSIGHT_BUFF = 8216, 1299796
 G.REVELATION_ENCHANT = 8217   -- its buff (next spell crits) is a spell modifier, not on the character sheet
 
+-- Raid stats (19 Dec 2026): Holy Math values gear for raids, so the stats read are turned into
+-- the ones you raid with (settings.raidStats, on by default):
+--  * Warchief's Blessing (Orgrimmar's and a dungeon's world buff: 15% haste, 10 MP5) comes off in
+--    a raid (its game data ends it there; no raid in the maintainer's Dec 2026 logs had it, and the
+--    global cooldown went from 1.31 s with it to 1.50 s): taken out when it is on you.
+--  * The class buffs a raid gives you, added when they aren't on you (in town): Arcane Intellect
+--    (+31 intellect), Mark of the Wild (+16 intellect and spirit) and Divine Spirit (+40 spirit),
+--    their top ranks in the game data (wowsims, Dec 2026). Any rank on you counts as on.
+-- Your own flask, elixirs and food stay as they are: on you or not.
+G.WARCHIEF = { ids = { 355366, 16609 }, name = "Warchief's Blessing", haste = 0.15, mp5 = 10 }
+-- Rallying Cry of the Dragonslayer ends on entering a raid too (the same aura flag as Warchief's in
+-- wowsims; Casper's 17 Dec log: crit in Onyxia as in Hyjal without it). Fable's audit, 20 Dec 2026.
+G.RALLYING = { ids = { 355363, 22888 }, name = "Rallying Cry of the Dragonslayer", crit = 0.10 }
+G.RAID_BUFFS = {
+  { name = "Arcane Intellect", stats = { int = 31 },
+    ids = { 1459, 1460, 1461, 10156, 10157, 23028 }, names = { "Arcane Intellect", "Arcane Brilliance" } },
+  { name = "Mark of the Wild", stats = { int = 16, spirit = 16 },
+    ids = { 1126, 5232, 6756, 5234, 8907, 9884, 9885, 21849, 21850 }, names = { "Mark of the Wild", "Gift of the Wild" } },
+  { name = "Divine Spirit", stats = { spirit = 40 },
+    ids = { 14752, 14818, 14819, 27841, 27681 }, names = { "Divine Spirit", "Prayer of Spirit" } },
+}
+
+-- Your buffs now: spell ids and names (sets).
+function G.AuraSet()
+  local ids, names = {}, {}
+  for i = 1, 60 do
+    local a = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex and safe(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+    if type(a) ~= "table" then break end
+    if num(a.spellId) then ids[a.spellId] = true end
+    if type(a.name) == "string" and not (issecretvalue and issecretvalue(a.name)) then names[a.name] = true end
+  end
+  if not next(ids) and not next(names) then
+    for _, n in ipairs(G.BuffNames()) do names[n] = true end
+  end
+  return ids, names
+end
+
+local function hasOne(def, ids, names)
+  for _, id in ipairs(def.ids) do if ids[id] then return true end end
+  for _, n in ipairs(def.names or { def.name }) do if names[n] then return true end end
+  return false
+end
+
+-- st as in a raid (above). Returns what it changed: { warchief = true, added = { names } }.
+function G.ToRaidStats(st, input, ids, names)
+  if not ids then ids, names = G.AuraSet() end
+  local out = { added = {} }
+  if hasOne(G.WARCHIEF, ids, names) then
+    st.haste = math.max(0, (1 + (st.haste or 0)) / (1 + G.WARCHIEF.haste) - 1)
+    st.mp5 = math.max(0, (st.mp5 or 0) - G.WARCHIEF.mp5)
+    out.warchief = true
+  end
+  if hasOne(G.RALLYING, ids, names) then
+    st.crit = math.max(0, (st.crit or 0) - G.RALLYING.crit)
+    out.rallying = true
+  end
+  for _, b in ipairs(G.RAID_BUFFS) do
+    if not hasOne(b, ids, names) then
+      for stat, n in pairs(b.stats) do
+        for k, v in pairs(E.StatDelta(input, stat)) do st[k] = (st[k] or 0) + v * n end
+      end
+      out.added[#out.added + 1] = b.name
+    end
+  end
+  return out
+end
+
 -- A buff (or a debuff: Mindtap Talisman's Tapped Mind) on you now, by spell id.
 function G.HasAura(spellId)
   for _, filter in ipairs({ "HELPFUL", "HARMFUL" }) do
@@ -550,8 +617,9 @@ function G.StatsFromLines(lines)
   local t = {}
   for _, text in ipairs(lines) do
     local low = text:lower():gsub("^equip: ", "")
-    if low:match("^%(%d+%) set") or low:match("^socket bonus") then
-      -- set and socket bonuses are conditional: not counted
+    if low:match("^%(%d+%) set") or low:match("^set: ") or low:match("^socket bonus") then
+      -- set and socket bonuses are conditional: not counted (an active "Set:" line too: the set's
+      -- bonus is counted with the set, not as the item's own)
     elseif low:match("^use: ") or low:match("chance on")
         or (low:match("chance to") and not low:match("critical strike")) then
       t.hasUse = true

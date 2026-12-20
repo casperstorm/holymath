@@ -335,7 +335,11 @@ local frame, lastState, force
 local wantAll, wantScan, wantOOM, wantFind = true, true, true, true
 local tScan, tOOM, tAll, tFind = 0, 0, 0, 0
 
-function AB.StateChanged() wantAll = true end
+-- wait: look no sooner than that many seconds from now (after a fight)
+function AB.StateChanged(wait)
+  wantAll = true
+  if wait then tAll = math.min(tAll, 2 - wait) end
+end
 function AB.Refresh()
   wantAll, wantFind, force = true, true, true
   if frame then AB.Tick(2) end

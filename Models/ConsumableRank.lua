@@ -1,5 +1,8 @@
 --[[ Holy Math - Models/ConsumableRank.lua
-     The Consumables tab's numbers: for each row (one flask, one elixir of each kind, one food or drink, one
+     What consumables and enchants are worth to you. The item tooltips' Enchant rows use
+     CR.EnchantChange, and your weapon's proc enchant CR.ProcStats (Core.lua); the rest (CR.Rank,
+     CR.RankEnchants, CR.EnchantCurve) drew the Consumables and Enchants tabs, gone in 2.12.0, and
+     stays for the tests and tools. Consumables: for each row (one flask, one elixir of each kind, one food or drink, one
      weapon oil: Models/ConsumableData.lua), what each item you can use at your level adds to
      your healing per second, best first. Through the whole fight model (E.ConsumableCompare),
      with your stats as the game shows them, so what you have on is in them already: an item
@@ -9,7 +12,7 @@
      against nothing on that cooldown (E.PotionGain).
 
      No game calls here: what you have on comes in as auras ({ id, amount }) and your weapon's
-     temporary enchant id (Consumables.lua reads them).
+     temporary enchant id (the Consumables tab read them; it is gone in 2.12.0).
 ]]--
 
 local _, ns = ...
@@ -349,7 +352,7 @@ function CR.EnchantOff(E, S, e)
   return off, inp
 end
 
--- One enchant as the Enchants view counts it (the item tooltips use it): e in place of cur, the
+-- One enchant as the item tooltips count it: e in place of cur, the
 -- one on your item there (nil or unknown: none that heals), in effective HPS; with e nil, what
 -- cur gives you, over no enchant. base: your playstyle's result now (S.weights.base).
 function CR.EnchantChange(E, S, base, cur, e)

@@ -153,6 +153,34 @@ function Engine.Install(E)
   E.POTION_BY_KEY = {}
   for _, p in ipairs(E.POTIONS) do E.POTION_BY_KEY[p.key] = p end
 
+  -- The share of the fight you have something to heal (setting "Time with something to heal"):
+  -- a raid boss isn't damage every global cooldown. The playstyles cast in that share of
+  -- the fight's time; without the setting (the sheet, the tests), all of it.
+  function E.ActiveShare(set)
+    local a = set and set.activeShare
+    if type(a) ~= "number" then return 1 end
+    return max(0.05, min(1, a))
+  end
+
+  -- Mana ticks from other players' buffs. The game's regen numbers leave them out (the combat
+  -- log shows them as their own energize ticks), so they're settings. Measured in the
+  -- maintainer's raid (17 Dec 2026): Greater Blessing of Wisdom 36 every 5 s (its
+  -- game data), Mana Spring Totem 10 every 2 s; Mana Tide takes the
+  -- water totem's place for its 12 s. Without the settings (the sheet: its buffs are in your MP5), none.
+  -- Mana Spring's ticks reach you about 70% of the time (you stand out of its range, the shaman
+  -- moves or drops another water totem): 73% in that raid, 70% in the 187 top priests' fights on
+  -- Warcraft Logs (Dec 2026); Blessing of Wisdom's all of it.
+  E.BLESSING_TICK, E.SPRING_TICK, E.SPRING_UPTIME = 36, 10, 0.7
+  function E.RaidManaParts(set, tides)
+    local fl = set.fightLength
+    local bow = set.blessingOfWisdom and fl / 5 or 0
+    local spring = set.manaSpring and max(0, fl - 12 * (tides or 0)) / 2 * E.SPRING_UPTIME or 0
+    return {
+      { key = "blessing", mana = bow * E.BLESSING_TICK, ticks = bow, per = E.BLESSING_TICK },
+      { key = "manaSpring", mana = spring * E.SPRING_TICK, ticks = spring, per = E.SPRING_TICK },
+    }
+  end
+
   -- How many times one cooldown fits in the fight: the first at 15 s, then one per
   -- cooldown (the sheet's count for mana potions).
   function E.PotionFits(fl, group)
@@ -178,6 +206,16 @@ function Engine.Install(E)
       if s.pomHits == 4 then s.pomHits = 3; changed = true end
       if type(s.overheal) == "table" and s.overheal.PWS == 0 then s.overheal.PWS = 0.15; changed = true end
       s.defaultsV3 = true
+    end
+    -- 19 Dec 2026: overheal by raid size (E.RAID_OVERHEAL, priests). Saved overheal that is still
+    -- the old starting values moves to a 20-man raid's; overheal you set yourself stays.
+    if not s.raidOverhealV4 then
+      if E.RAID_OVERHEAL and type(s.overheal) == "table" then
+        local same = true
+        for k, v in pairs(E.DEFAULTS.settings.overheal) do if s.overheal[k] ~= v then same = false end end
+        if same then s.overheal = copy(E.RAID_OVERHEAL[E.RAID_SIZE_DEFAULT]); changed = true end
+      end
+      s.raidOverhealV4 = true
     end
     return changed
   end
@@ -213,7 +251,13 @@ function Engine.Install(E)
       if def then
         local g = plan.groups[def.group]
         if not g then
-          g = { key = def.group, fits = E.PotionFits(fl, def.group), used = 0 }
+          g = { key = def.group, fits = E.PotionFits(fl, def.group), used = 0, scale = 1 }
+          -- expected uses (settings.smoothCounts, see Priest.lua E.ManaParts): the whole uses are
+          -- planned and shown, and each counts as the expected uses per whole one (at 180 s 1.9 of 2)
+          if set.smoothCounts then
+            local cd = (E.POTION_GROUPS[def.group] and E.POTION_GROUPS[def.group].cd) or 120
+            g.scale = max(0.5, (fl - 15) / cd + 0.5) / g.fits
+          end
           plan.groups[def.group] = g
         end
         local canUse = (def.lvl or 1) <= (st.level or 60)
@@ -221,11 +265,13 @@ function Engine.Install(E)
         g.used = g.used + n
         local each = def.manaPct and def.manaPct * st.manaPool or def.mana or 0
         local bonusEach = def.group == "potion" and each * bonus or 0
-        if def.group == "potion" then plan.potionMana = plan.potionMana + n * each end
+        local used = n * g.scale
+        if def.group == "potion" then plan.potionMana = plan.potionMana + used * each end
         local item = { key = def.key, def = def, n = n, want = entry.n or 0, tooLow = not canUse, manaEach = each + bonusEach,
-                       bonusEach = bonusEach, index = index, mana = n * (each + bonusEach), sleep = n * (def.sleep or 0) }
+                       bonusEach = bonusEach, index = index, mana = used * (each + bonusEach), sleep = used * (def.sleep or 0),
+                       expected = g.scale ~= 1 and used or nil }
         if def.healing then
-          item.uptime = min(1, n * def.dur / fl)
+          item.uptime = min(1, used * def.dur / fl)
           item.healing = def.healing * item.uptime          -- healing power on average over the fight
         end
         plan.items[#plan.items + 1] = item
@@ -351,6 +397,28 @@ function Engine.Install(E)
     return a and b and (a - b) or nil
   end
 
+  -- Haste's extra casts (settings.hasteWorth, 19 Dec 2026): the model counts the time there's something
+  -- to heal, and haste fits more casts into it, each worth an average cast. Damage to heal isn't time,
+  -- though: across 187 top priests' fights on Warcraft Logs (Dec 2026), casting 10% more of the same boss
+  -- healed about 6% more (0.58 +/- 0.04; across players, so a hint, not proof). So with hasteWorth the
+  -- busy time shrinks as you get faster, leaving haste that share of its extra casts. nil (the sheet,
+  -- the tests): all of them. dh: the haste added (0.01 = 1%).
+  E.HASTE_CAST_WORTH = 0.6
+  local function withHaste(set, st, dh)
+    local k = set.hasteWorth
+    if type(k) ~= "number" or not dh or dh == 0 then return set end
+    local h0 = st.haste or 0
+    local s = {}
+    for key, v in pairs(set) do s[key] = v end
+    local f = ((1 + h0) / (1 + h0 + dh)) ^ (1 - k)
+    -- settings.adaptive: only the time to cast in shrinks; cooldowns and Power Infusion keep theirs
+    -- (priests, E.BUSY_SCALE: the same without the plan; a smaller share also cut Penance's and the
+    -- shields' cooldown casts, so haste went below zero in long fights: Fable's audit, 20 Dec 2026)
+    if (set.adaptive and E.ADAPTIVE) or E.BUSY_SCALE then s.busyScale = (set.busyScale or 1) * f else s.activeShare = E.ActiveShare(set) * f end
+    return s
+  end
+  E.WithHaste = withHaste
+
   local function addDelta(st, d, scale)
     local o = {}
     for k, v in pairs(st) do o[k] = v end
@@ -358,39 +426,152 @@ function Engine.Install(E)
     return o
   end
 
+  -- A stat's worth over a mix of fights (19 Dec 2026). Valued in one fight, a mana stat is worth
+  -- all or nothing: it counts only if that fight runs you dry, so a potion or a flask flips MP5
+  -- between its full worth and 0. Raids have both kinds: Casper's 8 Hyjal kills (150-250 s, casting
+  -- 72% of the time) ended at 35% mana on average, his Onyxia kill (575 s, 62%) ran dry with two
+  -- potions, two runes and an Innervate. So with settings.statMix a stat's worth (E.Weights) and an
+  -- item's (E.Compare) are the average of three fights around yours: shorter and busier, yours,
+  -- and three times as long with less to heal (Onyxia's 62% beside Hyjal's 72%). Your HPS is
+  -- still your own fight's. nil (the sheet, the tests): your fight only.
+  -- With the plan (settings.adaptive) each of the three also at 7.5 points either side (weights
+  -- 1, 2, 1): nine fights, so a fight sitting on an edge (its mana just running out) is a twelfth
+  -- or a sixth of the average, not a third. Without it (the paladin model): the three.
+  E.FIGHT_MIX_3, E.FIGHT_MIX = {}, {}
+  for _, f in ipairs({ { len = 0.75, share = 0.1, name = "shorter, busier" },
+                       { len = 1, share = 0, name = "yours", yours = true },
+                       { len = 3, share = -0.1, name = "3x as long, less to heal" } }) do
+    E.FIGHT_MIX_3[#E.FIGHT_MIX_3 + 1] = { len = f.len, share = f.share, w = 1, name = f.name, yours = f.yours }
+    for _, d in ipairs({ { -0.075, 1 }, { 0, 2 }, { 0.075, 1 } }) do
+      E.FIGHT_MIX[#E.FIGHT_MIX + 1] = { len = f.len, share = f.share + d[1], w = d[2], name = f.name,
+                                        yours = (f.yours and d[1] == 0) or nil }
+    end
+  end
+  function E.FightMix(set)
+    if not set.statMix then return { set }, 1 end
+    local out, yours = {}, 1
+    local share = E.ActiveShare(set)
+    for i, f in ipairs((set.adaptive and E.ADAPTIVE) and E.FIGHT_MIX or E.FIGHT_MIX_3) do
+      local s = {}
+      for k, v in pairs(set) do s[k] = v end
+      s.fightLength = set.fightLength * f.len
+      s.activeShare = max(0.3, min(1, share + f.share))
+      s.mixName, s.mixWeight = f.name, f.w or 1
+      out[i] = s
+      if f.yours then yours = i end
+    end
+    return out, yours
+  end
+
+  -- The Math tab's rows for a mix of fights (E.Weights' w.mix): { label, text } per fight, its
+  -- stats worth as healing power's (as the table above them).
+  -- One row per kind of fight (its shares together, by their weights).
+  function E.MixRows(w)
+    local out, byName, order = {}, {}, {}
+    for _, m in ipairs(w and w.mix or {}) do
+      local g = byName[m.name or ""]
+      if not g then
+        g = { name = m.name or "", fl = m.fightLength, lo = m.share, hi = m.share, wt = 0, ehps = 0, healing = 0,
+              int = 0, spirit = 0, mp5 = 0, dry = 0 }
+        byName[g.name] = g; order[#order + 1] = g
+      end
+      local wt = m.weight or 1
+      g.lo, g.hi, g.wt = min(g.lo, m.share), max(g.hi, m.share), g.wt + wt
+      for _, k in ipairs({ "ehps", "healing", "int", "spirit", "mp5" }) do g[k] = g[k] + (m[k] or 0) * wt end
+      if m.dry then g.dry = g.dry + wt end
+    end
+    for _, g in ipairs(order) do
+      local h = g.healing ~= 0 and g.healing or 1
+      local shares = g.lo == g.hi and string.format("%d%%", g.lo * 100 + 0.5)
+        or string.format("%d-%d%%", g.lo * 100 + 0.5, g.hi * 100 + 0.5)
+      out[#out + 1] = { (g.name:gsub("^%l", string.upper)),
+        string.format("%d s, %s with something to heal: %.0f HPS%s; intellect %.2f, spirit %.2f, MP5 %.2f",
+          g.fl + 0.5, shares, g.ehps / g.wt, g.dry > 0 and (g.dry >= g.wt and " (uses all its mana)" or " (some use all their mana)") or "",
+          g.int / h, g.spirit / h, g.mp5 / h) }
+    end
+    return out
+  end
+
+  -- The model's run for each fight of the mix, with your stats as they are, is the same for every
+  -- item compared: kept (by what goes into it, so a setting or a stat changed in place runs it
+  -- again), so an item's comparison runs only the fights with the item on. 19 Dec 2026: the plan
+  -- (settings.adaptive) over nine fights made a comparison 4 times dearer.
+  local function fp(v, depth)
+    if type(v) ~= "table" then return tostring(v) end
+    if depth > 3 then return "{}" end
+    local keys = {}
+    for k in pairs(v) do keys[#keys + 1] = k end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    local out = {}
+    for i, k in ipairs(keys) do out[i] = tostring(k) .. "=" .. fp(v[k], depth + 1) end
+    return "{" .. table.concat(out, ",") .. "}"
+  end
+  local runCache, runCount = {}, 0
+  local function cachedRun(rotKey, st, t, set)
+    local rot = E.ROTATIONS[rotKey]
+    local key = tostring(rotKey) .. "|" .. tostring(rot) .. "|" .. tostring(E.SPELLS) .. "|" .. fp(st, 2) .. "|" .. fp(t, 2) .. "|" .. fp(set, 1)
+    local hit = runCache[key]
+    if hit ~= nil then return hit or nil end
+    local r = E.Rotation(rotKey, st, t, set)
+    if runCount >= 64 then runCache, runCount = {}, 0 end
+    runCache[key], runCount = r or false, runCount + 1
+    return r
+  end
+  E.ClearRunCache = function() runCache, runCount = {}, 0 end
+
   -- step: size of the bump. A bigger step smooths over the kinks where a spell
   -- stops being mana-limited, so weights don't jump around between nearby gear sets.
-  function E.Weights(rotKey, st, input, step)
+  -- With a mix of fights (E.FightMix) each is its own run; w.mix holds each fight's weights.
+  -- base: the playstyle's result with these stats, when already worked out.
+  function E.Weights(rotKey, st, input, step, base)
     step = step or 10
     local t = E.Talents(input.talents, input.settings.rules, input.settings.overrides)
     local set = input.settings
-    local base = E.Rotation(rotKey, st, t, set)
+    base = base or E.Rotation(rotKey, st, t, set)
     if not base then return nil end
     local w = { base = base }
-    -- same ranks as the base, so a weight is the stat's own effect (not a rank switch)
-    local fixed = set
-    if base.rankChoice then
-      fixed = {}
-      for k, v in pairs(set) do fixed[k] = v end
-      fixed.rankChoice = base.rankChoice
+    local fights, yours = E.FightMix(set)
+    for _, stat in ipairs(E.WEIGHT_STATS) do w[stat], w[stat .. "Raw"] = 0, 0 end
+    if #fights > 1 then w.mix = {} end
+    local wsum = 0
+    for _, fs in ipairs(fights) do wsum = wsum + (#fights > 1 and fs.mixWeight or 1) end
+    for i, fs in ipairs(fights) do
+      local share = (#fights > 1 and fs.mixWeight or 1) / wsum
+      local b = (#fights == 1 or i == yours) and base or cachedRun(rotKey, st, t, fs)
+      if not b then return nil end
+      -- same ranks as the base, so a weight is the stat's own effect (not a rank switch)
+      local fixed = fs
+      if b.rankChoice then
+        fixed = {}
+        for k, v in pairs(fs) do fixed[k] = v end
+        fixed.rankChoice = b.rankChoice
+      end
+      local one = w.mix and { fightLength = fs.fightLength, share = E.ActiveShare(fs), name = fs.mixName, ehps = b.ehps,
+                              manaLeft = b.manaLeft, pauseTime = b.pauseTime, weight = fs.mixWeight or 1,
+                              dry = ((b.manaValue or 0) > 1e-6 or (b.pauseTime or 0) > 0.5 or (b.manaLeft or 1) < 1) or nil } or nil
+      for _, stat in ipairs(E.WEIGHT_STATS) do
+        local d = E.StatDelta(input, stat)
+        local s = (stat == "crit" or stat == "haste") and 1 or step
+        local up = E.Rotation(rotKey, addDelta(st, d, s), t, stat == "haste" and withHaste(fixed, st, d.haste * s) or fixed)
+        w[stat] = w[stat] + (up.ehps - b.ehps) / s * share
+        w[stat .. "Raw"] = w[stat .. "Raw"] + (up.hps - b.hps) / s * share
+        w[stat .. "Step"] = s
+        if one then one[stat] = (up.ehps - b.ehps) / s end
+      end
+      if one then w.mix[i] = one end
     end
-    for _, stat in ipairs(E.WEIGHT_STATS) do
-      local d = E.StatDelta(input, stat)
-      local s = (stat == "crit" or stat == "haste") and 1 or step
-      local up = E.Rotation(rotKey, addDelta(st, d, s), t, fixed)
-      w[stat] = (up.ehps - base.ehps) / s
-      w[stat .. "Raw"] = (up.hps - base.hps) / s
-      w[stat .. "Up"], w[stat .. "Step"] = up.ehps, s
-    end
+    for _, stat in ipairs(E.WEIGHT_STATS) do w[stat .. "Up"] = base.ehps + w[stat] * w[stat .. "Step"] end
     return w
   end
 
   -- The built-in playstyles the "Counts you as" dropdown offers you (talents allowing),
   -- each with what it heals: { key = res }. accept(rot): leave one out (nil keeps all).
-  function E.BuiltinResults(st, t, set, accept)
+  -- pause: called before each one's run (a search or a check in the background, Core.lua).
+  function E.BuiltinResults(st, t, set, accept, pause)
     local out = {}
     for key, rot in pairs(E.BUILTIN_ROTATIONS or {}) do
       if not rot.sheetOnly and not (rot.requires and (t[rot.requires] or 0) <= 0) and (not accept or accept(rot)) then
+        if pause then pause() end
         local ok, res = pcall(E.Rotation, key, st, t, set)
         if ok and res then out[key] = res end
       end
@@ -401,10 +582,11 @@ function Engine.Install(E)
   -- "Best for you" is never beaten by a built-in you could pick instead: best ({ def, res })
   -- or the built-in in results (E.BuiltinResults) that heals more, as blocks under its own
   -- name (top.builtin: its key).
-  function E.BestOverBuiltins(best, results)
+  -- margin: how much more a built-in must heal (the plan: 0.2%, more than the noise of its settling passes)
+  function E.BestOverBuiltins(best, results, margin)
     local top, topKey = best, nil
     for key, res in pairs(results) do
-      if res.ehps > top.res.ehps + 1e-6 then top, topKey = { res = res }, key end
+      if res.ehps > top.res.ehps * (1 + (margin or 0)) + 1e-6 then top, topKey = { res = res }, key end
     end
     if topKey then
       local rot = E.BUILTIN_ROTATIONS[topKey]
@@ -436,13 +618,19 @@ function Engine.Install(E)
   -- those heal more. The rank search can settle on a worse mix when a little more mana lets
   -- it try bigger ranks (+20 MP5 once took Greater Heal from rank 4 to 2 and lost 11 HPS), but
   -- more of a stat never heals less than before: you could keep the ranks you have.
+  -- E.breathe: set while the bag arrows work an item out a little each frame (BagArrows.lua): called
+  -- between the model's runs, it puts the work down when the frame's time is up. nil otherwise.
   local function rerun(rotKey, s2, t, set, base)
-    local new = E.Rotation(rotKey, s2, t, set)
+    local pause = E.breathe
+    if pause then pause() end
+    -- (only what the runs heal is read here: E.Rotation's brief, the two sharing what they work out)
+    local brief = {}
+    local new = E.Rotation(rotKey, s2, t, set, brief)
     if base and base.rankChoice and not set.rankChoice then
       local keep = {}
       for k, v in pairs(set) do keep[k] = v end
       keep.rankChoice = base.rankChoice
-      local r = E.Rotation(rotKey, s2, t, keep)
+      local r = E.Rotation(rotKey, s2, t, keep, brief)
       if r and (not new or r.ehps > new.ehps) then new = r end
     end
     return new
@@ -463,7 +651,7 @@ function Engine.Install(E)
     local at = {}
     for k, v in pairs(set) do at[k] = v end
     at.rankChoice = new.rankChoice
-    local r = E.Rotation(rotKey, st, t, at)
+    local r = E.Rotation(rotKey, st, t, at, true)
     return (r and r.ehps > base.ehps) and r or base
   end
 
@@ -471,19 +659,42 @@ function Engine.Install(E)
   -- replaces) through the whole model and rerun it. Unlike weights, this stays
   -- right across the points where a spell stops being mana-limited.
   -- diff = { healing=, int=, spirit=, mp5=, crit= (in %), haste= (in %) }
+  -- With a mix of fights (E.FightMix): the change averaged over them, and as a share of what
+  -- you heal in your own fight.
+  local function overMix(set, base, one)
+    local fights, yours = E.FightMix(set)
+    if #fights == 1 then
+      local d, raw, b = one(set, base)
+      if not d then return nil end
+      return d, d / b.ehps, raw
+    end
+    local sum, rawSum, own, wsum = 0, 0, nil, 0
+    for i, fs in ipairs(fights) do
+      local d, raw, b = one(fs, i == yours and base or nil)
+      if not d then return nil end
+      local wt = fs.mixWeight or 1
+      sum, rawSum, wsum = sum + d * wt, rawSum + raw * wt, wsum + wt
+      if i == yours then own = b end
+    end
+    local d = sum / wsum
+    return d, d / own.ehps, rawSum / wsum
+  end
+
   function E.Compare(rotKey, st, input, diff)
     local t = E.Talents(input.talents, input.settings.rules, input.settings.overrides)
     local set = input.settings
-    local base = E.Rotation(rotKey, st, t, set)
-    if not base then return nil end
     local s2 = st
     for _, stat in ipairs(E.WEIGHT_STATS) do
       local n = diff[stat]
       if n and n ~= 0 then s2 = addDelta(s2, E.StatDelta(input, stat), n) end
     end
-    local new = rerun(rotKey, s2, t, set, base)
-    base = countFrom(rotKey, st, t, set, base, new)
-    return new.ehps - base.ehps, (new.ehps - base.ehps) / base.ehps, new.hps - base.hps
+    return overMix(set, nil, function(fs)
+      local base = cachedRun(rotKey, st, t, fs)
+      if not base then return nil end
+      local new = rerun(rotKey, s2, t, withHaste(fs, st, (diff.haste or 0) / 100), base)
+      base = countFrom(rotKey, st, t, fs, base, new)
+      return new.ehps - base.ehps, new.hps - base.hps, base
+    end)
   end
 
   -- A consumable's worth (the Consumables tab): as E.Compare, its stats as a buff gives them (a
@@ -495,8 +706,6 @@ function Engine.Install(E)
     local t = E.Talents(input.talents, input.settings.rules, input.settings.overrides)
     local set = input.settings
     if type(base) == "number" then base = { ehps = base } end
-    base = base or E.Rotation(rotKey, st, t, set)
-    if not base then return nil end
     local s2 = st
     for _, stat in ipairs(E.WEIGHT_STATS) do
       local n = diff[stat]
@@ -505,9 +714,14 @@ function Engine.Install(E)
     if diff.mana and diff.mana ~= 0 then
       s2 = addDelta(s2, { manaPool = diff.mana * ((input.race and input.race.gnome) and 1.05 or 1) }, 1)
     end
-    local new = rerun(rotKey, s2, t, set, base)
-    base = countFrom(rotKey, st, t, set, base, new)
-    return new.ehps - base.ehps, (new.ehps - base.ehps) / base.ehps
+    local d, pct = overMix(set, base, function(fs, b)
+      b = b or cachedRun(rotKey, st, t, fs)
+      if not b then return nil end
+      local new = rerun(rotKey, s2, t, withHaste(fs, st, (diff.haste or 0) / 100), b)
+      b = countFrom(rotKey, st, t, fs, b, new)
+      return new.ehps - b.ehps, 0, b
+    end)
+    return d, pct
   end
 
   -- Every healing plan with your stats, best first.
@@ -545,10 +759,21 @@ function Engine.Install(E)
     local basis = {}
     for i = 1, m do basis[i] = n + i end
     local EPS = 1e-9
+    -- the entering column: the most negative cost (Dantzig: few steps), or after a run of steps
+    -- that gain nothing the first negative one (Bland's rule: never cycles)
+    local stall, lastZ, solved = 0, nil, false
     for _ = 1, 1000 do
       local e
-      for j = 1, n + m do if T[m + 1][j] < -EPS then e = j; break end end
-      if not e then break end
+      local zr = T[m + 1]
+      if stall < 20 then
+        local most = -EPS
+        for j = 1, n + m do if zr[j] < most then e, most = j, zr[j] end end
+      else
+        for j = 1, n + m do if zr[j] < -EPS then e = j; break end end
+      end
+      if not e then solved = true; break end
+      if lastZ and zr[W] <= lastZ + EPS then stall = stall + 1 else stall = 0 end
+      lastZ = zr[W]
       local l, best
       for i = 1, m do
         local a = T[i][e]
@@ -568,10 +793,14 @@ function Engine.Install(E)
       end
       basis[l] = e
     end
+    if not solved then return nil end             -- out of steps: no answer rather than a wrong one
     local x = {}
     for j = 1, n do x[j] = 0 end
     for i = 1, m do if basis[i] <= n then x[basis[i]] = T[i][W] end end
-    return x, T[m + 1][W]
+    -- the third value: what one more of each limit is worth (the rows' dual values)
+    local y = {}
+    for i = 1, m do y[i] = T[m + 1][n + i] end
+    return x, T[m + 1][W], y
   end
 
 end

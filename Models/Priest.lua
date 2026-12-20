@@ -310,6 +310,23 @@ end
 ---------------------------------------------------------------------------
 
 ---------------------------------------------------------------------------
+-- Overheal by raid size (19 Dec 2026): each spell's overheal (Power Word: Shield's: absorb left
+-- unused) for the 6 best-ranked priests per boss on Warcraft Logs, Dec 2026: 10 = Barrow Deeps
+-- (19 fights), 20 = Hyjal Summit (156), 40 = Onyxia (12). Healing and overheal summed over the
+-- fights. Not in those logs, so the sheet's guesses: 5-man (all of it), Heal, Holy Nova, and Prayer
+-- of Healing at 40 (20's). Top players waste less than most (the maintainer's own Hyjal kills:
+-- Penance 50%, shields 18%), so set yours in Your spells if you know them. The game's own settings
+-- (Core.lua) start at 20 and pick a table when you change Raid size.
+E.RAID_SIZES, E.RAID_SIZE_DEFAULT = { 5, 10, 20, 40 }, 20
+E.RAID_OVERHEAL = {
+  [10] = { RENEW = 0.22, PWS = 0.08, GH = 0.09, POH = 0.11, PENANCE = 0.16, FLASH = 0.07, BH = 0.07, POM = 0.12,
+           LESSER = 0.16, HEAL = 0.11, NOVA = 0.45, SELF = 0.67 },
+  [20] = { RENEW = 0.26, PWS = 0.08, GH = 0.06, POH = 0.22, PENANCE = 0.21, FLASH = 0.09, BH = 0.09, POM = 0.13,
+           LESSER = 0.16, HEAL = 0.11, NOVA = 0.45, SELF = 0.62 },
+  [40] = { RENEW = 0.45, PWS = 0.25, GH = 0.17, POH = 0.22, PENANCE = 0.28, FLASH = 0.13, BH = 0.13, POM = 0.29,
+           LESSER = 0.57, HEAL = 0.11, NOVA = 0.45, SELF = 0.83 },
+}
+
 -- Talents, buffs and settings (sheet "Profile" switches) -> multipliers.
 ---------------------------------------------------------------------------
 E.DEFAULTS = {
@@ -344,6 +361,8 @@ E.DEFAULTS = {
     imperfectPlay = 0.8, -- the sheet's factor for downtime you actually use under the 5-second rule
   },
 }
+
+E.RAID_OVERHEAL[5] = copy(E.DEFAULTS.settings.overheal)
 
 local function curve(name, rank)
   local c = DATA.talents[name]
@@ -521,11 +540,13 @@ local function aegisFor(heal, c, key, bodies, st, t, rules)
   if not rules.aegisFromCrit then return heal * c * t.daMulti end
   if key == "RENEW" then return 0 end     -- only direct heals leave one (its proc flags), not a HoT's ticks
   local cap = (t.daCapPerLevel or 0) * (st.level or 60)
-  local function capped(x) return cap > 0 and min(x, cap) or x end
   local n = (key == "BH") and 1 or (E.EVENTS_PER_CAST[key] or 1)
   local one = heal / (bodies or 1) / n * st.critMulti * t.daMulti   -- one event on the target
-  local total = n * capped(one)
-  if (bodies or 1) > 1 then total = total + n * capped(one * (bodies - 1)) end
+  local total = n * (cap > 0 and min(one, cap) or one)
+  if (bodies or 1) > 1 then
+    local more = one * (bodies - 1)
+    total = total + n * (cap > 0 and min(more, cap) or more)
+  end
   return total * c
 end
 E.AegisFor = aegisFor
@@ -544,8 +565,9 @@ end
 
 ---------------------------------------------------------------------------
 -- One spell rank at the given final stats (sheet Spells row: J..O, P, Q).
+-- lean: without the working (parts), for the fight model's own sums.
 ---------------------------------------------------------------------------
-function E.Spell(key, rankIdx, st, t, set)
+function E.Spell(key, rankIdx, st, t, set, lean)
   local sp = tableFor(set)[key]
   local rk = sp.ranks[rankIdx]
   local gcd = 1.5 / (1 + st.haste)
@@ -595,7 +617,7 @@ function E.Spell(key, rankIdx, st, t, set)
     hpm = targets * (expected + aegis) / cost,
     hpct = targets * (expected + aegis) / max(cast, gcd),
     -- the working, for the Math tab (each number is the one used above)
-    parts = {
+    parts = not lean and {
       base = base, baseCalc = rk.bp and (rk.bp + rk.ppl * max(0, ((rk.ml and rk.ml > 0) and min(st.level, rk.ml) or st.level) - rk.bl)),
       bp = rk.bp, ppl = rk.ppl, bl = rk.bl, ml = rk.ml,
       fullCoeff = full, power = power,
@@ -605,7 +627,7 @@ function E.Spell(key, rankIdx, st, t, set)
       castBase = ct, haste = st.haste, divineFury = (key == "GH" or key == "HEAL") and t.divineFury or 0,
       rankCost = rankCost, costMult = cm, set4 = set4, refund = refund, litanyShare = share,
       litanyRefund = t.litanyRefund or 0, cast = cast,
-    },
+    } or nil,
   }
 end
 
@@ -753,6 +775,7 @@ local function tooltipShowsFull(spells, st, t, set)
 end
 
 function E.ApplyClientData(spells, st, t, set, seen, now)
+  if E.ClearRunCache then E.ClearRunCache() end   -- (Models/Engine.lua: runs kept for item comparisons)
   E.SPELLS = E.copy(E.GAME_SPELLS)
   local rules = set.rules or E.RULES
   local showsFull = tooltipShowsFull(spells, st, t, set)
@@ -841,6 +864,10 @@ function E.ManaParts(st, t, set)
   local pots = E.PotionPlan(st, set)
   local tideN = max(1, ceil((fl - 5) / 300))
   local innN = max(1, ceil((fl - 15) / 360))
+  -- settings.smoothCounts (19 Dec 2026): a fight doesn't end on a fixed second, so a cooldown counts
+  -- its expected uses (a 181 s fight isn't a whole second Mana Tide or Power Infusion more than 180 s);
+  -- nil (the sheet, the tests): whole uses, the last one in the fight's last second
+  if set.smoothCounts then tideN, innN = max(0.5, (fl - 5) / 300 + 0.5), max(0.5, (fl - 15) / 360 + 0.5) end
   local innEach = (set.innervate and 1 or 0) * (st.oocRegen * 5 - st.combatRegen) * 4
   local piN = max(1, fl / 180)
   -- Power Infusion costs 20% of base mana (the game data; 275 at 60); the sheet says 250
@@ -849,7 +876,7 @@ function E.ManaParts(st, t, set)
   local tideTick = (set.rules or E.RULES).table == "sheet" and 290 or 363
   -- with the talent you cast it on cooldown (it buffs you as well); without, only if you say you do
   local piOn = set.powerInfusionOut or (t and (t.powerInfusion or 0) > 0)
-  return {
+  local parts = {
     { key = "pool", mana = st.manaPool },
     { key = "mp5", mana = ticks * st.mp5, ticks = ticks, per = st.mp5 },
     { key = "casting", mana = ticks * st.combatRegen, ticks = ticks, per = st.combatRegen },
@@ -859,6 +886,8 @@ function E.ManaParts(st, t, set)
     { key = "innervate", mana = innN * innEach, n = set.innervate and innN or 0, per = innEach },
     { key = "powerInfusion", mana = piOn and -piCost * piN or 0, n = piOn and piN or 0, per = -piCost },
   }
+  for _, p in ipairs(E.RaidManaParts(set, tideN * set.manaTidesInGroup)) do parts[#parts + 1] = p end
+  return parts
 end
 
 function E.ManaBudget(st, t, set)
@@ -951,9 +980,46 @@ local rotationLitany
 -- every rank you know while the others stay put, keep the one that heals most;
 -- two rounds. set.rankChoice (step index -> rank) skips the search, e.g. for stat
 -- weights, which must compare the same playstyle with a stat raised.
-function E.Rotation(rotKey, st, t, set)
+-- One call's memo (set.memo): what every pass of it works out the same (the mana, the potions,
+-- each spell rank's figures), kept for the call; and a pass whose result is thrown away (a rank
+-- tried, Weakened Soul settling) run light: only what it heals and its Weakened Soul figures,
+-- into one table used over (memo.light). 20 Dec 2026: an item's verdict ran the same sums some
+-- 150 times over and left half a megabyte for the game to clear up.
+-- (not with Litany of Light: its second run reads the first one's casts)
+local function newMemo(t)
+  return { spells = {}, canLight = (t.litanyRefund or 0) <= 0 }
+end
+-- What a run heals, out of a light pass's table (which the next pass uses again).
+local function summary(out)
+  return { eff = out.eff, raw = out.raw, hps = out.hps, ehps = out.ehps,
+           ws = out.ws and { rate = out.ws.rate, uptime = out.ws.uptime, again = out.ws.again } or nil }
+end
+
+-- brief: only what the playstyle heals is wanted back (eff, raw, hps, ehps and the ranks it chose:
+-- Models/Engine.lua's item comparisons), so every pass runs light. As a table it carries the memo
+-- from one call to the next with the same stats, talents and settings but for the ranks (brief.memo).
+function E.Rotation(rotKey, st, t, set, brief)
   local rules = set.rules or E.RULES
-  if set.rankChoice or not rules.autoRanks then return rotationLitany(rotKey, st, t, set) end
+  if set.adaptive then return rotationLitany(rotKey, st, t, set) end
+  local memo
+  if type(brief) == "table" then
+    memo = brief.memo
+    if not memo then memo = newMemo(t); brief.memo = memo end
+  else
+    memo = newMemo(t)
+  end
+  brief = brief and memo.canLight
+  if set.rankChoice or not rules.autoRanks then
+    if set.memo then return rotationLitany(rotKey, st, t, set) end
+    local s1 = {}
+    for k, v in pairs(set) do s1[k] = v end
+    s1.memo = memo
+    if not brief then return rotationLitany(rotKey, st, t, s1) end
+    memo.light = true
+    local out = rotationLitany(rotKey, st, t, s1)
+    memo.light = nil
+    return out and summary(out)
+  end
   local rot = E.ROTATIONS[rotKey]
   local cands = {}
   for i, step in ipairs(rot.steps) do
@@ -966,22 +1032,59 @@ function E.Rotation(rotKey, st, t, set)
   end
   local s2 = {}
   for k, v in pairs(set) do s2[k] = v end
+  s2.memo = memo
   s2.rankChoice = {}
   for _, c in ipairs(cands) do s2.rankChoice[c.i] = c.top end
-  local best = rotationLitany(rotKey, st, t, s2)
+  -- a run whose result is kept: in full, or (brief) what it heals
+  local function run()
+    if not brief then return rotationLitany(rotKey, st, t, s2) end
+    memo.light = true
+    local out = rotationLitany(rotKey, st, t, s2)
+    memo.light = nil
+    return out and summary(out)
+  end
+  local best = run()
   if not best then return nil end
   -- Weakened Soul: the search tries ranks with the last settled values (one pass
   -- each), and the ranks it keeps are run again until they settle
   local ws = best.ws and best.ws.again
   if ws then s2.wsRate, s2.wsUptime = best.ws.rate, best.ws.uptime end
+  -- the same ranks with the same Weakened Soul figures give the same run: the second round
+  -- mostly tries what the first did, so what each healed is kept
+  -- (tried[ranks] = { { rate, uptime, eff, the run when it wasn't a light one } })
+  local tried, parts = {}, {}
+  local function try()
+    for j, c in ipairs(cands) do parts[j] = s2.rankChoice[c.i] end
+    local key = table.concat(parts, ",")
+    local list = tried[key]
+    if list then
+      for _, h in ipairs(list) do
+        if h[1] == s2.wsRate and h[2] == s2.wsUptime then return h[3] or nil, h[4] end
+      end
+    else
+      list = {}
+      tried[key] = list
+    end
+    local pause = E.breathe   -- (the bag arrows' work, a little each frame: Models/Engine.lua)
+    if pause then pause() end
+    memo.light = memo.canLight
+    local res = rotationLitany(rotKey, st, t, s2)
+    memo.light = nil
+    local eff = res and res.eff
+    if memo.canLight then res = nil end
+    list[#list + 1] = { s2.wsRate, s2.wsUptime, eff or false, res }
+    return eff, res
+  end
   for _ = 1, 2 do
     for _, c in ipairs(cands) do
       local keep = s2.rankChoice[c.i]
       for r = 1, c.top do
         if r ~= keep then
           s2.rankChoice[c.i] = r
-          local res = rotationLitany(rotKey, st, t, s2)
-          if res and res.eff > best.eff + 1e-9 then
+          local eff, res = try()
+          if eff and eff > best.eff + 1e-9 then
+            -- it heals more: the run again, to keep
+            res = res or run()
             best, keep = res, r
             if ws and res.ws then s2.wsRate, s2.wsUptime = res.ws.rate, res.ws.uptime end
           end
@@ -992,7 +1095,7 @@ function E.Rotation(rotKey, st, t, set)
   end
   if ws then
     s2.wsRate, s2.wsUptime = nil, nil
-    best = rotationLitany(rotKey, st, t, s2) or best
+    best = run() or best
   end
   best.rankChoice = s2.rankChoice
   return best
@@ -1006,15 +1109,47 @@ E.SetWSPasses = function(n) WS_PASSES = n end   -- tests
 local function rotationWS(rotKey, st, t, set)
   local out = rotationPass(rotKey, st, t, set)
   if not (out and out.ws and out.ws.again) or set.wsRate then return out end
-  local s2 = {}
-  for k, v in pairs(set) do s2[k] = v end
   -- a fixed number of passes, so stat weights (two runs, a stat apart) see no
   -- jump from one stopping a pass earlier than the other
-  for _ = 1, WS_PASSES do
-    s2.wsRate, s2.wsUptime = out.ws.rate, out.ws.uptime
-    out = rotationPass(rotKey, st, t, s2)
+  local memo = set.memo
+  if not memo then
+    local s2 = {}
+    for k, v in pairs(set) do s2[k] = v end
+    for _ = 1, WS_PASSES do
+      s2.wsRate, s2.wsUptime = out.ws.rate, out.ws.uptime
+      out = rotationPass(rotKey, st, t, s2)
+    end
+    return out
   end
+  -- (E.Rotation's memo: the last pass's figures go through it, not a copy of the settings, and
+  -- only the last pass's result is kept, so the ones before it run light)
+  local was = memo.light
+  for i = 1, WS_PASSES do
+    memo.wsRate, memo.wsUptime = out.ws.rate, out.ws.uptime
+    if memo.canLight then memo.light = was or i < WS_PASSES end
+    out = rotationPass(rotKey, st, t, set)
+  end
+  memo.wsRate, memo.wsUptime, memo.light = nil, nil, was
   return out
+end
+
+-- a run's casts of the spells Litany of Light refunds (its filler's pauses too)
+local LITANY_PASSES = 2
+local function litanyCounts(r)
+  local counts, total = {}, 0
+  for _, s in ipairs(r.steps) do
+    if E.LITANY_SPELLS[s.key] then counts[s.key] = (counts[s.key] or 0) + s.casts; total = total + s.casts end
+  end
+  for i, n in pairs(r.pauseBy or {}) do
+    local s
+    for _, x in ipairs(r.steps) do if x.stepIndex == i then s = x; break end end
+    if s and E.LITANY_SPELLS[s.key] then counts[s.key] = (counts[s.key] or 0) + n; total = total + n end
+  end
+  if not r.pauseBy then
+    local last = r.steps[#r.steps]
+    if last and E.LITANY_SPELLS[last.key] then counts[last.key] = (counts[last.key] or 0) + r.fiveSecondCasts; total = total + r.fiveSecondCasts end
+  end
+  return { counts = counts, total = total }
 end
 
 function rotationLitany(rotKey, st, t, set)
@@ -1033,10 +1168,47 @@ function rotationLitany(rotKey, st, t, set)
   for k, v in pairs(set) do set2[k] = v end
   set2.litanyShare = {}
   for key, n in pairs(counts) do set2.litanyShare[key] = total > 0 and (1 - n / total) or 0 end
+  if set.memo then
+    -- the kept spell figures (E.Rotation's memo) are by these shares: a spell's refund is in its cost
+    local ks = {}
+    for key, v in pairs(set2.litanyShare) do ks[#ks + 1] = key .. "=" .. string.format("%.17g", v) end
+    table.sort(ks)
+    set2.litanyId = table.concat(ks, ",")
+  end
   local out = rotationWS(rotKey, st, t, set2)
+  -- the plan (settings.adaptive) picks its spells again with the refund the shares give, and can move
+  -- to one the first run hardly cast, with all its refund (Fable's review of the plan, 19 Dec 2026:
+  -- 0.25 earned, 1.00 used), then back: the shares are the average of what the runs so far cast, so
+  -- two plans that take turns settle at the mix of the two, a fixed number of times
+  if set.adaptive then
+    local sum, n = {}, 1
+    for key in pairs(E.LITANY_SPELLS) do sum[key] = set2.litanyShare[key] or 1 end
+    for _ = 1, LITANY_PASSES do
+      local seen = litanyCounts(out)
+      n = n + 1
+      local nxt = {}
+      for key in pairs(E.LITANY_SPELLS) do
+        sum[key] = sum[key] + (seen.total > 0 and (1 - (seen.counts[key] or 0) / seen.total) or 0)
+        nxt[key] = sum[key] / n
+      end
+      set2.litanyShare = nxt
+      out = rotationWS(rotKey, st, t, set2)
+    end
+  end
   out.litanyShare = set2.litanyShare
   return out
 end
+
+-- A spell rank's figures, from the call's kept ones (kept[key][rank]) when it has them.
+local function spellOf(kept, key, rank, st, t, set)
+  if not kept then return E.Spell(key, rank, st, t, set) end
+  local by = kept[key]
+  if not by then by = {}; kept[key] = by end
+  local sp = by[rank]
+  if not sp then sp = E.Spell(key, rank, st, t, set, true); by[rank] = sp end
+  return sp
+end
+local NO_PLAN = { false }   -- a block without the plan: one line, its rank the list's
 
 function rotationPass(rotKey, st, t, set)
   local rot = E.ROTATIONS[rotKey]
@@ -1044,7 +1216,13 @@ function rotationPass(rotKey, st, t, set)
   -- Potions: a Mender's Potion's healing power, averaged over the fight (heals grow
   -- in a straight line with healing power, so the average is exact); time asleep
   -- (Dreamless Sleep) can't be used for casting. Their mana is in ManaBudget.
-  local pots = E.PotionPlan(st, set)
+  -- memo: this call's kept figures (E.Rotation), the same in every pass of it
+  local memo = set.memo
+  local pots = memo and memo.pots
+  if not pots then
+    pots = E.PotionPlan(st, set)
+    if memo then memo.pots = pots end
+  end
   if pots.healing > 0 then
     local s2 = {}
     for k, v in pairs(st) do s2[k] = v end
@@ -1052,20 +1230,50 @@ function rotationPass(rotKey, st, t, set)
     st = s2
   end
   local gcd = 1.5 / (1 + st.haste)
-  local free = max(0, fl - pots.sleep) / gcd
-  local mana = E.ManaBudget(st, t, set)
+  -- the global cooldowns there's something to heal in (Time with something to heal)
+  local free = max(0, fl - pots.sleep) * E.ActiveShare(set) * (set.busyScale or 1) / gcd
+  local mana = memo and memo.mana
+  if not mana then
+    mana = E.ManaBudget(st, t, set)
+    if memo then memo.mana = mana end
+  end
+  -- a spell rank's figures: once a call for each share of Litany's refund
+  local kept
+  if memo then
+    local id = set.litanyShare and set.litanyId or ""
+    kept = memo.spells[id]
+    if not kept then kept = {}; memo.spells[id] = kept end
+  end
+  -- light: this pass's result is thrown away but for what it heals (E.Rotation): no detail kept
+  local light = memo and memo.light
   local pwsOH = set.overheal.PWS
-  local out = { name = rot.name, steps = {}, mana = mana, raw = 0, eff = 0, potions = pots }
+  local out
+  if light then
+    out = memo.scratch
+    if not out then out = { steps = {} }; memo.scratch = out end
+    out.name, out.mana, out.raw, out.eff, out.potions = rot.name, mana, 0, 0, pots
+  else
+    out = { name = rot.name, steps = {}, mana = mana, raw = 0, eff = 0, potions = pots }
+  end
   local tankCasts, tankCrits, last = 0, 0, nil
   local rules = set.rules or E.RULES
   -- Weakened Soul (game rules): a shield on the tank waits for it; it lasts its
   -- lockout less what Renewed Hope's heals on the tank take off (rate: such heals a
   -- second, from the last pass); Renewed Hope's crit counts for the share of the
   -- fight it is up (uptime, from the last pass; at first: up all the time)
-  local ws = rules.weakenedSoul and { rate = 0, shields = 0, uptime = 0 } or nil
+  local ws
+  if rules.weakenedSoul then
+    if light then
+      ws = memo.scratchWs
+      if not ws then ws = {}; memo.scratchWs = ws end
+      ws.rate, ws.shields, ws.uptime = 0, 0, 0
+    else
+      ws = { rate = 0, shields = 0, uptime = 0 }
+    end
+  end
   local wsTiming = (DATA.timing or {}).PWS or {}
-  local wsLen = (wsTiming.lockout or 0) / (1 + (t.renewedHopeCut or 0) * (set.wsRate or 0))
-  local wsUp = set.wsUptime or 1
+  local wsLen = (wsTiming.lockout or 0) / (1 + (t.renewedHopeCut or 0) * (set.wsRate or (memo and memo.wsRate) or 0))
+  local wsUp = set.wsUptime or (memo and memo.wsUptime) or 1
   local shieldCd = max(0, (wsTiming.cd or 0) - (t.soulWardingCd or 0))
 
   -- A rotation needs its filler; without it (too low level) there is no model.
@@ -1074,15 +1282,166 @@ function rotationPass(rotKey, st, t, set)
   if fillKey and not tableFor(set)[fillKey] and E.STEP_ALIAS[fillKey] then fillKey = E.STEP_ALIAS[fillKey] end
   if not E.MaxRank(fillKey, st.level, set.known, set) then return nil end
 
+  -- settings.adaptive (19 Dec 2026): the blocks are what you cast and how often at most; how many of
+  -- each, and which ranks of the blocks that pick their own, is what heals most with the fight's mana
+  -- and time (an LP: one variable per block and rank, a row for mana, one for time, one per block's
+  -- cap; a pause to regenerate is a cast that costs time and no mana). The answer moves smoothly with
+  -- mana and time, so a stat's worth does too. nil (the sheet, the tests): the blocks in order.
+  local plan
+  if set.adaptive then
+    local vars, c, A, b, capOf = {}, {}, { {}, {} }, { max(0, mana), max(0, free) }, {}
+    -- what the plan's casts are worth beyond their own healing, so it counts what the fight model
+    -- counts: Power Infusion's share on top of every cast, and Inspiration from crits on the tank
+    -- (a curve that flattens: 1 - exp, as straight pieces, each a variable with its own worth)
+    local piMul = 1
+    if (t.powerInfusion or 0) > 0 then
+      local casts = set.smoothCounts and max(1, fl / 180) or max(1, ceil(fl / 180))
+      piMul = 1 + t.powerInfusion * min(1, 15 * casts / (fl * E.ActiveShare(set)))
+    end
+    local inspRow, inspSaved
+    if set.includeInspiration and t.inspiration > 0 and (set.inspirationIntoTank or 0) > 0 then
+      local a0 = set.tankArmor
+      local a1 = a0 * (1 + t.inspiration)
+      inspSaved = (set.tankRawDTPS * (1 - a0 / (a0 + 7285)) - set.tankRawDTPS * (1 - a1 / (a1 + 7285))) * fl
+      inspRow = 3
+      A[3], b[3] = {}, 0
+    end
+    local bestPause
+    for i, step in ipairs(rot.steps) do
+      local key = step[1]
+      if not tableFor(set)[key] and E.STEP_ALIAS[key] then key = E.STEP_ALIAS[key] end
+      local top = E.MaxRank(key, st.level, set.known, set)
+      if top and (not step.needs or t[step.needs]) then
+        local lo, hi = top, top
+        if step.auto then lo = 1 elseif step.rank then lo = math.min(step.rank, top); hi = lo end
+        local cap = step.cap
+        if ws and key == "PWS" and not step.fill then
+          local least = max(gcd, shieldCd, step.tank and wsLen or 0)
+          cap = step.onCd and least or max(cap or 0, least)
+        end
+        local row
+        if cap and not step.fill then
+          row = #A + 1
+          A[row], b[row] = {}, fl * E.ActiveShare(set) * E.CooldownUse(key, set) / cap
+          capOf[i] = b[row]
+        end
+        local useRH
+        if rot.custom then useRH = step.rh and true or false
+        else useRH = rot.renewedHope and key ~= "POM" and key ~= "RENEW" and key ~= "PWS" end
+        if ws then useRH = useRH and step.tank and RH_SPELLS[key] and true or false end
+        local up = useRH and (ws and wsUp or 1) or 0
+        -- each rank's cast: what it heals (e), costs, takes (g) and adds to the tank's crits
+        local cands = {}
+        for r = lo, hi do
+          local sp = E.Spell(key, r, st, t, set)
+          local g = (key == "PENANCE") and (2 / 1.5) or gcdsFor(sp, gcd)
+          local oh = E.OverhealFor(key, sp, set)
+          local e = ((sp.expected + (sp.expectedRH - sp.expected) * up) * (1 - oh)
+                     + (sp.aegis + (sp.aegisRH - sp.aegis) * up) * (1 - pwsOH)) * sp.targets
+          local crit = 0
+          if inspRow and step.tank and not step.noCrit then
+            crit = ws and (st.crit + up * t.renewedHopeCrit) or (rot.renewedHope and st.crit + t.renewedHopeCrit or st.crit)
+            crit = step.tank * crit
+          end
+          cands[#cands + 1] = { r = r, sp = sp, g = g, oh = oh, e = e, cost = sp.cost, crit = crit }
+        end
+        -- a rank the plan never needs (a smaller problem, the same answer): of ranks that take the same
+        -- time and give the tank the same crits, one that heals no more than another costing no more,
+        -- or no more than a mix of a cheaper and a dearer one at its cost (under their line)
+        local keepR = {}
+        for a, x in ipairs(cands) do
+          local need = true
+          for b2, y in ipairs(cands) do
+            if b2 ~= a and math.abs(y.g - x.g) < 1e-9 and math.abs(y.crit - x.crit) < 1e-12 and y.cost <= x.cost + 1e-9
+               and y.e >= x.e - 1e-9 and (y.cost < x.cost - 1e-9 or y.e > x.e + 1e-9 or b2 < a) then need = false; break end
+          end
+          if need then
+            for _, p1 in ipairs(cands) do
+              if p1.cost < x.cost - 1e-9 and math.abs(p1.g - x.g) < 1e-9 and math.abs(p1.crit - x.crit) < 1e-12 then
+                for _, p2 in ipairs(cands) do
+                  if p2.cost > x.cost + 1e-9 and math.abs(p2.g - x.g) < 1e-9 and math.abs(p2.crit - x.crit) < 1e-12
+                     and p1.e + (p2.e - p1.e) * (x.cost - p1.cost) / (p2.cost - p1.cost) >= x.e + 1e-9 then need = false; break end
+                end
+              end
+              if not need then break end
+            end
+          end
+          keepR[a] = need
+        end
+        for a, x in ipairs(cands) do
+          local sp, g, oh, r = x.sp, x.g, x.oh, x.r
+          if keepR[a] then
+            local j = #vars + 1
+            vars[j] = { i = i, rank = r, sp = sp, g = g }
+            -- of two blocks worth the same, the one higher in the list (the tank's shield before the others')
+            c[j], A[1][j], A[2][j] = x.e * piMul * (1 + 1e-7 * (#rot.steps - i)), sp.cost, g
+            if row then A[row][j] = 1 end
+            if x.crit ~= 0 then A[inspRow][j] = -x.crit end
+          end
+          -- the pauses to regenerate cast any spell without a limit (the filler; "Best for you"'s free
+          -- blocks): only time, no mana, so only the one that heals most a second of them is kept
+          if step.fill or not cap then
+            local per = pauseCycle(sp.cost, max(sp.cast, gcd), st, set.rules)
+            if per < math.huge and set.imperfectPlay > 0 then
+              local val = (sp.expected * (1 - oh) + sp.aegis * (1 - pwsOH)) * sp.targets * piMul
+              local tm = per / set.imperfectPlay / gcd
+              if not bestPause or val / tm > bestPause.val / bestPause.tm + 1e-12 then
+                bestPause = { i = i, rank = r, sp = sp, per = per, val = val, tm = tm }
+              end
+            end
+          end
+        end
+      end
+    end
+    if bestPause then
+      local j = #vars + 1
+      vars[j] = { i = bestPause.i, rank = bestPause.rank, sp = bestPause.sp, pause = true, per = bestPause.per }
+      c[j], A[1][j], A[2][j] = bestPause.val, 0, bestPause.tm
+    end
+    local nSpells = #vars
+    if inspRow then
+      -- crits on the tank, piece by piece: each piece's crits are worth its slope of the curve
+      local k = 15 * set.inspirationIntoTank / fl
+      local ups = { 0, 0.2, 0.4, 0.55, 0.7, 0.8, 0.9, 0.96, 0.99 }
+      for q = 1, #ups - 1 do
+        local c0, c1 = -math.log(1 - ups[q]) / k, -math.log(1 - ups[q + 1]) / k
+        local j = #c + 1
+        c[j] = inspSaved * (ups[q + 1] - ups[q]) / (c1 - c0)
+        A[1][j], A[2][j], A[inspRow][j] = 0, 0, 1
+        local row = #A + 1
+        A[row], b[row] = { [j] = 1 }, c1 - c0
+      end
+    end
+    local x, _, duals = E.LP(c, A, b)
+    -- (no answer, which never happened in the model's own plans: the blocks in order, as without the plan)
+    if x then plan = { byStep = {}, pause = {}, duals = duals, piMul = piMul, capOf = capOf } end
+    for j, v in ipairs(x and vars or {}) do
+      local nj = x and x[j] or 0
+      if nj > 1e-7 then
+        if v.pause then plan.pause[#plan.pause + 1] = { sp = v.sp, n = nj, per = v.per, eff = nj * c[j] / piMul, i = v.i }
+        else
+          local l = plan.byStep[v.i] or {}
+          l[#l + 1] = { rank = v.rank, n = nj }
+          plan.byStep[v.i] = l
+        end
+      end
+    end
+    -- most casts first: that rank is the block's line, another rank gets a line of its own
+    for _, l in pairs(plan and plan.byStep or {}) do table.sort(l, function(p, q) return p.n > q.n end) end
+  end
+
   local fillIdx
   for i, step in ipairs(rot.steps) do
+   local picks = plan and (plan.byStep[i] or { { n = 0 } }) or NO_PLAN
+   for pi, pick in ipairs(picks) do
     local key = step[1]
     if not tableFor(set)[key] and E.STEP_ALIAS[key] then key = E.STEP_ALIAS[key] end
     local top = E.MaxRank(key, st.level, set.known, set)
     local rank = top and (step.rank and math.min(step.rank, top) or top)
     if top and set.rankChoice and set.rankChoice[i] then rank = math.min(set.rankChoice[i], top) end
+    if top and pick and pick.rank then rank = pick.rank end
     local enabled = rank and (not step.needs or t[step.needs])
-    local sp = E.Spell(key, rank or 1, st, t, set)
+    local sp = spellOf(kept, key, rank or 1, st, t, set)
     local perCastGcds = (key == "PENANCE") and (2 / 1.5) or gcdsFor(sp, gcd)
     local n, limit = 0, nil
     -- PW:Shield's real spacing (game rules): its cooldown (none with Soul Warding),
@@ -1092,11 +1451,47 @@ function rotationPass(rotKey, st, t, set)
       local least = max(gcd, shieldCd, step.tank and wsLen or 0)
       cap = step.onCd and least or max(cap or 0, least)
     end
-    if enabled then
-      local byCd, byMana, byTime = cap and not step.fill and fl / cap or math.huge, mana / sp.cost, free / perCastGcds
+    if pick then
+      -- "cooldown": the block goes as often as it can (all its ranks together); "plan": as many as
+      -- heal most with the fight's mana and time
+      n, limit = enabled and pick.n or 0, "plan"
+      local all = 0
+      for _, p in ipairs(picks) do all = all + (p.n or 0) end
+      if plan.capOf[i] and all >= plan.capOf[i] * (1 - 1e-6) then limit = "cooldown" end
+    elseif enabled and (cap or step.fill) then   -- (a block without a cap is the plan's: the list leaves it out)
+      -- a cooldown is used only when there's something to heal (Time with something to heal)
+      local byCd, byMana, byTime = cap and not step.fill and fl * E.ActiveShare(set) * E.CooldownUse(key, set) / cap or math.huge,
+        mana / sp.cost, free / perCastGcds
       n = min(byCd, byMana, byTime)
       limit = (n == byCd and "cooldown") or (n == byMana and "mana") or "time"
       n = max(0, n)
+      -- settings.balanceFill (19 Dec 2026): shields on everyone every free global cooldown, with the
+      -- filler after them: split the time left between the two so that mana and time run out together
+      -- (the filler heals more a second and costs more a second), as a priest trades cheap shields for
+      -- Greater Heals by the mana he has. All shields when the mana doesn't reach further, all filler
+      -- when it covers that. Without it a fight ends either out of mana or out of time, and stat values
+      -- jump between the two (Fable's review, /mnt/project-files/fable-review/swings.md). The maintainer's
+      -- Hyjal kills: 59 shields and 8.7 Penances per 180 s; this gives about 62 shields, 8.4 Penances
+      -- and 10 Greater Heals.
+      local nx = rot.steps[i + 1]
+      if set.balanceFill and key == "PWS" and step.onCd and not step.tank and nx and nx.fill then
+        local fk = nx[1]
+        if not tableFor(set)[fk] and E.STEP_ALIAS[fk] then fk = E.STEP_ALIAS[fk] end
+        local ftop = E.MaxRank(fk, st.level, set.known, set)
+        if ftop then
+          local fr = (set.rankChoice and set.rankChoice[i + 1]) and math.min(set.rankChoice[i + 1], ftop) or ftop
+          local f = spellOf(kept, fk, fr, st, t, set)
+          local fg = gcdsFor(f, gcd)
+          local fEff = f.expected * f.targets * (1 - E.OverhealFor(fk, f, set))
+          local sEff = sp.expected * sp.targets * (1 - E.OverhealFor(key, sp, set))
+          if fEff / fg > sEff / perCastGcds and f.cost / fg > sp.cost / perCastGcds then
+            local nf = (mana - free / perCastGcds * sp.cost) / (f.cost - fg / perCastGcds * sp.cost)
+            nf = max(0, min(free / fg, nf))
+            local ns = max(0, (free - nf * fg) / perCastGcds)
+            if ns < n then n, limit = ns, "balance" end
+          end
+        end
+      end
     end
     -- Renewed Hope: the built-ins as the sheet has them (every heal but these three);
     -- a playstyle you built: only its blocks on the tank (the shielded target)
@@ -1121,14 +1516,17 @@ function rotationPass(rotKey, st, t, set)
     end
     if ws and useRH then ws.rate = ws.rate + n / fl end            -- Penance: the cast, not each bolt
     if ws and key == "PWS" and step.tank then ws.shields = ws.shields + n end
-    out.steps[#out.steps + 1] = { key = key, rank = sp.rank, casts = n, raw = raw, eff = eff, enabled = enabled and true or false,
-                                  cap = cap, fill = step.fill, tank = step.tank,
-                                  id = tableFor(set)[key].ranks[sp.rank].id,
-                                  limit = limit, perCast = hpc, aegis = da, overheal = oh,
-                                  time = perCastGcds * gcd, cost = sp.cost, rh = useRH or nil, rhUp = useRH and up or nil,
-                                  least = (key == "PWS" and ws) and max(gcd, shieldCd) or nil,
-                                  manaBefore = mana + n * sp.cost }
-    if step.fill then last, fillIdx = sp, #out.steps end
+    if not light then
+      out.steps[#out.steps + 1] = { key = key, rank = sp.rank, casts = n, raw = raw, eff = eff, enabled = enabled and true or false,
+                                    cap = cap, fill = step.fill, tank = step.tank,
+                                    id = tableFor(set)[key].ranks[sp.rank].id,
+                                    limit = limit, perCast = hpc, aegis = da, overheal = oh,
+                                    time = perCastGcds * gcd, cost = sp.cost, rh = useRH or nil, rhUp = useRH and up or nil,
+                                    least = (key == "PWS" and ws) and max(gcd, shieldCd) or nil,
+                                    manaBefore = mana + n * sp.cost, otherRank = pi > 1 or nil, stepIndex = i }
+    end
+    if step.fill and pi == 1 then last, fillIdx = sp, #out.steps end
+   end
   end
 
   if ws then
@@ -1150,37 +1548,62 @@ function rotationPass(rotKey, st, t, set)
   local pauseHeal, pauseAegis = last.expected * last.targets, last.aegis * last.targets
   local fillRaw = extra * pauseHeal
   local fillEff = fillRaw * (1 - E.OverhealFor(last.key, last, set)) + extra * pauseAegis * (1 - pwsOH)
+  if plan then
+    -- the plan's own pauses (it chose the rank they cast); out.pauseTime: the seconds spent on them
+    extra, fillRaw, fillEff, pauseAegis, out.pauseTime = 0, 0, 0, 0, 0
+    out.pauseBy, out.pauseEffBy = {}, {}   -- the pauses' casts and healing by block (step index)
+    for _, p in ipairs(plan.pause) do
+      out.pauseBy[p.i] = (out.pauseBy[p.i] or 0) + p.n
+      out.pauseEffBy[p.i] = (out.pauseEffBy[p.i] or 0) + p.eff
+      extra = extra + p.n
+      fillRaw = fillRaw + p.n * p.sp.expected * p.sp.targets
+      pauseAegis = pauseAegis + p.n * p.sp.aegis * p.sp.targets
+      fillEff = fillEff + p.eff
+      out.pauseTime = out.pauseTime + p.n * p.per / set.imperfectPlay
+      last = p.sp
+    end
+    out.idle = out.freeGcds * gcd - out.pauseTime
+    pauseHeal, pauseAegis = extra > 0 and fillRaw / extra or 0, extra > 0 and pauseAegis / extra or 0
+    -- for the Math tab's line to multiply out: the pauses' own cycle and overheal (their spells and ranks)
+    if extra > 0 then
+      out.pauseCycleShown = out.pauseTime * set.imperfectPlay / extra
+      out.pauseOverheal = fillRaw > 0 and 1 - (fillEff - extra * pauseAegis * (1 - pwsOH)) / fillRaw or 0
+    end
+    out.manaValue, out.timeValue = plan.duals and plan.duals[1], plan.duals and plan.duals[2] and plan.duals[2] / gcd
+  end
   out.raw = out.raw + fillRaw + extra * pauseAegis
   out.pauseHeal, out.pauseAegis = pauseHeal, pauseAegis
   out.eff = out.eff + fillEff
   out.fiveSecondCasts = extra
   out.pauseEff = fillEff
-  local fs = out.steps[fillIdx]
-  fs.pauseCasts, fs.eff = extra, fs.eff + fillEff
+  if not light then
+    local fs = out.steps[fillIdx]
+    fs.pauseCasts, fs.eff = extra, fs.eff + fillEff
+  end
 
   -- Inner Focus on Prayer of Healing: free, +25% crit
   local pohRank = E.MaxRank("POH", st.level, set.known, set)
-  local ifCasts = pohRank and max(1, ceil(fl / 180)) * t.innerFocus or 0
+  local ifCasts = pohRank and (set.smoothCounts and max(1, fl / 180) or max(1, ceil(fl / 180))) * t.innerFocus or 0
   if ifCasts > 0 then
-    local poh = E.Spell("POH", pohRank, st, t, set)
+    local poh = spellOf(kept, "POH", pohRank, st, t, set)
     local c = st.crit + 0.25
     local h = poh.heal * ((1 - c) + c * st.critMulti) * poh.targets
     local da = aegisFor(poh.heal, c, "POH", 1, st, t, set.rules or E.RULES) * poh.targets
     local ifEff = ifCasts * (h * (1 - set.overheal.POH) + da * (1 - pwsOH))
     out.raw = out.raw + ifCasts * (h + da)
     out.eff = out.eff + ifEff
-    out.innerFocus = { casts = ifCasts, rank = pohRank, eff = ifEff, perCast = h, aegis = da }
+    if not light then out.innerFocus = { casts = ifCasts, rank = pohRank, eff = ifEff, perCast = h, aegis = da } end
   end
 
   -- Power Infusion (16 Dec 2026): it lands on you too, so with the talent it is cast on
   -- cooldown (3 min) and everything you heal or shield for its 15 s is 20% more.
   if (t.powerInfusion or 0) > 0 then
-    local casts = max(1, ceil(fl / 180))
-    local uptime = min(fl, 15 * casts) / fl
+    local casts = set.smoothCounts and max(1, fl / 180) or max(1, ceil(fl / 180))
+    local uptime = min(1, 15 * casts / (fl * E.ActiveShare(set)))   -- of the time you cast
     local piEff = out.eff * t.powerInfusion * uptime
     out.raw = out.raw * (1 + t.powerInfusion * uptime)
     out.eff = out.eff + piEff
-    out.powerInfusion = { casts = casts, uptime = uptime, bonus = t.powerInfusion, eff = piEff }
+    if not light then out.powerInfusion = { casts = casts, uptime = uptime, bonus = t.powerInfusion, eff = piEff } end
   end
 
   -- Inspiration: crits on the tank raise its armor by 25%; the damage it no
@@ -1198,7 +1621,9 @@ function rotationPass(rotKey, st, t, set)
     local a1 = a0 * (1 + t.inspiration)
     local saved = set.tankRawDTPS * (1 - a0 / (a0 + 7285)) - set.tankRawDTPS * (1 - a1 / (a1 + 7285))
     out.inspiration = saved * uptime            -- already per second (damage per second saved)
-    out.inspirationParts = { rate = rate, uptime = uptime, armor = a0, armorUp = a1, saved = saved, dtps = set.tankRawDTPS }
+    if not light then
+      out.inspirationParts = { rate = rate, uptime = uptime, armor = a0, armorUp = a1, saved = saved, dtps = set.tankRawDTPS }
+    end
     out.raw = out.raw + out.inspiration * fl
     out.eff = out.eff + out.inspiration * fl
   end
@@ -1280,7 +1705,8 @@ function E.Seconds(v)
   return s
 end
 function E.HowText(d)
-  if d.how == "cd" then return "on cooldown"
+  if d.free then return "as the mana and the time allow"
+  elseif d.how == "cd" then return "on cooldown"
   elseif d.how == "up" then return "keep it up"
   elseif d.how == "fill" then return "fill the rest"
   elseif d.how == "pm" then
@@ -1385,7 +1811,8 @@ function E.RotationFromPlaystyle(def, base)
   for _, d in ipairs(def.steps) do
     local s = { d.spell, needs = E.STEP_NEEDS[d.spell] }
     if d.rank == nil then s.auto = true elseif type(d.rank) == "number" then s.rank = d.rank end
-    if d.how == "fill" then s.fill = true else s.cap = E.StepEvery(d) end
+    -- d.free ("Best for you" with the plan): no limit but the mana and the time
+    if d.how == "fill" then s.fill = true elseif not d.free then s.cap = E.StepEvery(d) end
     if d.how == "cd" then s.onCd = true end      -- the fight model works out PW:Shield's real one
     if d.tank then s.tank = d.spell == "PENANCE" and 3 or 1 end    -- Penance: 3 bolts, 3 crits
     s.rh = (def.rh and d.tank and not NO_RH[d.spell]) and true or false
@@ -1402,6 +1829,7 @@ function E.PlaystyleFromRotation(rot)
     local d = { spell = s[1], tank = (s.tank or 0) > 0 or nil }
     if s.auto then d.rank = nil elseif s.rank then d.rank = s.rank else d.rank = "top" end
     if s.fill then d.how = "fill"
+    elseif not s.cap then d.how, d.n, d.free = "sec", GCD_FLOOR, true   -- ("Best for you"'s free blocks)
     else
       local function is(how) d.how = how; local e = E.StepEvery(d); return e and math.abs(e - s.cap) < 1e-9 end
       -- a shield on cooldown is the fight model's own (s.onCd); one every few seconds
@@ -1432,12 +1860,12 @@ function E.FightTimeline(def, base, fl)
   local gcd = base.gcd or 1.5
   local blocks, fillIdx = {}, nil
   for i, s in ipairs(base.steps) do
-    local d = def.steps[i]
+    local d = def.steps[s.stepIndex or i]   -- (the plan: a block's second rank is a line of its own)
     -- due: when it may go next. A limit you set (at most 8 a minute) keeps its own
     -- rhythm, catching up after a cast pushed it back; a real cooldown can't
     blocks[i] = { left = (s.enabled and s.casts or 0), dur = max(s.time or gcd, gcd), every = (not s.fill) and s.cap or nil,
                   key = s.key, rank = s.rank, due = 0, least = s.least or E.StepMinEvery(s.key) }
-    if s.fill or (d and d.how == "fill") then fillIdx = i end
+    if (s.fill or (d and d.how == "fill")) and not (fillIdx and s.otherRank) then fillIdx = i end
   end
   local per = base.pauseCycle or math.huge
   local pauseLeft = base.fiveSecondCasts or 0
@@ -1487,6 +1915,7 @@ function E.FixPlaystyle(def)
 end
 
 function E.SetPlaystyles(custom, edits)
+  if E.ClearRunCache then E.ClearRunCache() end   -- (Models/Engine.lua: runs kept for item comparisons)
   for k in pairs(E.ROTATIONS) do E.ROTATIONS[k] = nil end
   for k, r in pairs(E.BUILTIN_ROTATIONS) do
     local ed = type(edits) == "table" and edits[k]
@@ -1575,9 +2004,9 @@ end
 for key, p in pairs({
   penRaid = { "HM1:Penance + raid shields,rh;POM,b,cd,t;PENANCE,b,cd,t;PWS,h,cd,t;PWS,h,cd;GH,b,fill,t",
     "For a Penance build in raids: Penance on the tank on cooldown, a shield on the tank whenever Weakened Soul " ..
-    "allows, then a shield on whoever takes damage next every free global cooldown while the mana lasts; " ..
-    "Greater Heal on the tank when no one is left to shield. Set your shield waste (Math tab) to what your shields " ..
-    "really absorb." },
+    "allows, then shields on whoever takes damage next and Greater Heals on the tank, split so your mana and the " ..
+    "time there's something to heal run out together (more Greater Heals when you have mana to spare). Set your " ..
+    "shield waste (Math tab) to what your shields really absorb." },
   penParty = { "HM1:Penance + party shields,rh;POM,b,cd,t;PENANCE,b,cd,t;PWS,h,cd,t;PWS,h,4;GH,b,fill,t",
     "For a Penance build in dungeons: Penance and a shield on the tank on cooldown, a shield on a party member " ..
     "every 4 s, Greater Heal on the tank as the filler." },
@@ -1661,6 +2090,17 @@ end
 -- as in the plans: Weakened Soul keeps it to one shield per target per 15 s).
 E.MIX_CAPS = { POM = 10, PENANCE = 12, PWS = 12 }
 
+-- How many of a cooldown's casts get used in the time there's something to heal (settings:
+-- penanceUse; nil = all, the sheet and the tests). Penance waits for someone hurt enough for
+-- it: Casper's 8 Hyjal kills (17 Dec 2026) and the top 78 Discipline priests in Hyjal on Warcraft
+-- Logs (Dec 2026) cast it 8.7 times in 180 s, 0.54 to 0.58 of what its 12 s cooldown allows over
+-- the fight, so about 0.75 of the time they were casting. Prayer of Mending is cast as often as
+-- they cast at all (about 0.78 of its cooldowns), so it needs nothing more.
+function E.CooldownUse(key, set)
+  if key == "PENANCE" and type(set.penanceUse) == "number" then return max(0.05, min(1, set.penanceUse)) end
+  return 1
+end
+
 -- The mix of spells (any rank you know) that heals the most in the fight, with
 -- the mana you have (pool, regen, potions, Mana Tide) and the fight's length.
 -- Assumes there is always someone to heal. Time left once the mana is spent
@@ -1681,7 +2121,7 @@ function E.BestMix(st, t, set)
     end
   end
   if #vars == 0 then return nil end
-  local c, A, b = {}, { {}, {} }, { mana, fl }
+  local c, A, b = {}, { {}, {} }, { mana, fl * E.ActiveShare(set) }
   for j, v in ipairs(vars) do
     c[j] = v.heal
     A[1][j] = v.cost
@@ -1694,7 +2134,7 @@ function E.BestMix(st, t, set)
     for j, v in ipairs(vars) do
       if v.key == key then row[j] = 1; any = true else row[j] = 0 end
     end
-    if any then A[#A + 1] = row; b[#b + 1] = fl / every; capRow[key] = true end
+    if any then A[#A + 1] = row; b[#b + 1] = fl * E.ActiveShare(set) * E.CooldownUse(key, set) / every; capRow[key] = true end
   end
   local x = E.LP(c, A, b)
   if not x then return nil end
@@ -1716,7 +2156,7 @@ function E.BestMix(st, t, set)
   end
   -- leftover time -> pauses under the 5-second rule -> a few more casts of the
   -- spell that heals most per second of "wait, regenerate, cast"
-  out.pause = max(0, fl - used)
+  out.pause = max(0, fl * E.ActiveShare(set) - used)   -- spare time with something to heal
   if out.pause > 1 and bestHPM and bestHPM.cycle < math.huge then
     local per = bestHPM.cycle
     local extra = set.imperfectPlay * out.pause / per
@@ -1766,6 +2206,11 @@ end
 -- the group heals on anyone. Every mix runs with fixed ranks (a run that picks its
 -- own ranks is 50 times dearer), then the best few pick their own ranks.
 ---------------------------------------------------------------------------
+-- this model has the plan (settings.adaptive, Core.lua ClassDefaults). OFF (19 Dec 2026): in a raid
+-- its runs took long enough for the game to stop the script ("script ran too long"); until it is
+-- light enough for live play, the lists as before (Core.lua clears a saved settings.adaptive)
+E.ADAPTIVE = false
+E.BUSY_SCALE = true        -- haste shrinks only the time to cast in (Engine.lua E.WithHaste)
 E.BEST = "best"            -- the key the best playstyle for you runs under (Core.lua)
 E.BUILD_SPELLS = { "POM", "PENANCE", "PWS", "RENEW", "LESSER", "HEAL", "FLASH", "GH", "POH", "NOVA" }
 local BUILD_FILL = { "RENEW", "POH", "GH", "FLASH", "HEAL", "NOVA", "LESSER" }
@@ -1858,6 +2303,113 @@ local function buildRun(def, st, t, set, ranks)
   return ok and res or nil
 end
 
+-- settings.adaptive (19 Dec 2026): "Best for you" is one plan over every spell you can cast, each
+-- at most as often as it can go (cooldowns, Weakened Soul, Renew kept up on the tank, the rest with
+-- no limit but the mana and the time: d.free); the plan picks how many of each and their ranks, so
+-- there is no list to search and nothing to hop between. The playstyle kept is the blocks the plan
+-- uses in any of the fights the stat values average over (a block none of them uses changes
+-- nothing; one only a shorter or a longer fight uses still counts there), the free one that heals
+-- most in your fight as the filler. Shields on everyone only with Soul Warding, as in the search
+-- (at full cost they never came near). Fable's reviews: /mnt/project-files/fable-review/method.md,
+-- plan-review.md.
+local WIDE_FILL = { "GH", "HEAL", "FLASH", "LESSER", "POH", "NOVA", "RENEW" }
+function E.WidestPlaystyle(use, st, t, set)
+  local function ok(key) return use[key == "BH" and "FLASH" or key] and E.BuildKnows(key, st, t, set) end
+  local steps = {}
+  if ok("POM") then steps[#steps + 1] = { spell = "POM", how = "cd", tank = true } end
+  if ok("PENANCE") then steps[#steps + 1] = { spell = "PENANCE", how = "cd", tank = true } end
+  local shield = ok("PWS")
+  if shield then steps[#steps + 1] = { spell = "PWS", how = "cd", tank = true } end
+  if shield and (t.soulWarding or 0) > 0 then steps[#steps + 1] = { spell = "PWS", how = "cd" } end
+  if ok("RENEW") then steps[#steps + 1] = { spell = "RENEW", how = "up", tank = true } end
+  if ok("BH") then steps[#steps + 1] = { spell = "BH", how = "sec", n = GCD_FLOOR, tank = true, free = true } end
+  local fills = {}
+  for _, k in ipairs(WIDE_FILL) do
+    if ok(k) then
+      fills[#fills + 1] = #steps + 1
+      steps[#steps + 1] = { spell = k, how = "sec", n = GCD_FLOOR, tank = (not GROUP_HEALS[k]) or nil, free = true }
+    end
+  end
+  if #fills == 0 then return nil, "tick a spell you can cast without a cooldown (Renew or a heal) to fill the fight" end
+  -- the run needs a filler (the pauses to regenerate cast it): the first free one, for now
+  local function asFill(d) d.how, d.n, d.free = "fill", nil, nil end
+  local function asFree(d) d.how, d.n, d.free = "sec", GCD_FLOOR, true end
+  asFill(steps[fills[1]])
+  table.insert(steps, table.remove(steps, fills[1]))
+  local rh = (shield and (t.renewedHopeCrit or 0) > 0) or nil
+  local wide = { steps = steps, rh = rh }
+  -- each block's healing in each fight of the mix (your own fight: mine)
+  local fights, yours = E.FightMix(set)
+  local used, mine, runs = {}, nil, 0
+  for fi, fs in ipairs(fights) do
+    local res = buildRun(wide, st, t, fs, nil)
+    runs = runs + 1
+    if res then
+      local per = {}
+      for _, s in ipairs(res.steps) do
+        local i = s.stepIndex
+        local e = s.eff - (s.pauseCasts and res.pauseEff or 0)   -- (the filler's line has every pause in it)
+        if i and s.casts > 0.01 then used[i] = (used[i] or 0) + e; per[i] = (per[i] or 0) + e end
+      end
+      for i, n in pairs(res.pauseBy or {}) do
+        if n > 0.01 then
+          local e = res.pauseEffBy[i] or 0
+          used[i] = (used[i] or 0) + e; per[i] = (per[i] or 0) + e
+        end
+      end
+      if fi == yours then mine = { res = res, per = per } end
+    end
+  end
+  if not mine then return nil, "no playstyle could be worked out" end
+  -- the filler: of the free blocks, the one that heals most in your fight
+  -- (none cast in your fight: the one that heals most over the fights, else the first choice, Greater Heal)
+  local top, topEff = #steps, -1
+  for i, d in ipairs(steps) do
+    local e = (mine.per[i] or 0) + 1e-6 * (used[i] or 0) + (i == #steps and 1e-9 or 0)
+    if (d.free or d.how == "fill") and d.spell ~= "BH" and e > topEff then top, topEff = i, e end
+  end
+  local keep = {}
+  for i, d in ipairs(steps) do
+    if i ~= top and used[i] then keep[#keep + 1] = { d = E.copy(d), eff = used[i] } end
+  end
+  -- at most 8 blocks: the ones that heal least go
+  while #keep > E.MAX_STEPS - 1 do
+    local low = 1
+    for j, k in ipairs(keep) do if k.eff < keep[low].eff then low = j end end
+    table.remove(keep, low)
+  end
+  local out = {}
+  for _, k in ipairs(keep) do
+    if k.d.how == "fill" then asFree(k.d) end
+    out[#out + 1] = k.d
+  end
+  local fill = E.copy(steps[top])
+  asFill(fill)
+  out[#out + 1] = fill
+  local def = { steps = out, rh = rh }
+  local best = { def = def, res = buildRun(def, st, t, set, nil) or mine.res }
+  best = E.BestOverBuiltins(best, E.BuiltinResults(st, t, set, function(rot)
+    if not rot.requires then return false end
+    for _, s in ipairs(rot.steps) do
+      local k = s[1]
+      if not use[k == "BH" and "FLASH" or k] and E.BuildKnows(k, st, t, set) then return false end
+    end
+    return true
+  end), 0.002)
+  def = E.copy(best.def)
+  if not best.builtin then def.name = E.BuildName(def) end
+  local spells, unused, inIt = {}, {}, {}
+  for _, d in ipairs(def.steps) do inIt[d.spell == "BH" and "FLASH" or d.spell] = true end
+  for _, k in ipairs(E.BUILD_SPELLS) do
+    if use[k] and E.BuildKnows(k, st, t, set) then
+      spells[#spells + 1] = k
+      if not inIt[k] then unused[#unused + 1] = k end
+    end
+  end
+  def.spells = spells
+  return { def = def, result = best.res, runs = runs + 1, unused = unused }
+end
+
 -- use: { [spell] = true }; yield: called between model runs (the window spreads
 -- the work over frames). Returns { def (named, with the spells it was built from),
 -- result, runs } or nil, why.
@@ -1865,6 +2417,7 @@ function E.BuildPlaystyle(use, st, input, yield)
   yield = yield or function() end
   local set = input.settings
   local t = E.Talents(input.talents, set.rules, set.overrides)
+  if set.adaptive then return E.WidestPlaystyle(use, st, t, set) end
   local cands = E.BuildCandidates(use, st, t, set)
   if #cands == 0 then return nil, "tick a spell you can cast without a cooldown (Renew or a heal) to fill the fight" end
   local runs, tried = 0, {}
@@ -1874,7 +2427,7 @@ function E.BuildPlaystyle(use, st, input, yield)
     local res = buildRun(def, st, t, set, ranks)
     runs = runs + 1
     if res then tried[#tried + 1] = { def = def, res = res } end
-    if runs % 20 == 0 then yield() end
+    if runs % 5 == 0 then yield() end   -- (a few runs at a time: Core.lua searches in the background)
   end
   if #tried == 0 then return nil, "no playstyle could be worked out" end
   table.sort(tried, function(a, b) return a.res.ehps > b.res.ehps end)
@@ -1905,7 +2458,7 @@ function E.BuildPlaystyle(use, st, input, yield)
       if not use[k == "BH" and "FLASH" or k] and E.BuildKnows(k, st, t, set) then return false end
     end
     return true
-  end))
+  end, yield))
   local def = E.copy(best.def)
   if not best.builtin then def.name = E.BuildName(def) end
   -- the spells it was built from (those you can cast), and those ticked but not in it
