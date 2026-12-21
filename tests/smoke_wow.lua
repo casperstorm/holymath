@@ -1442,6 +1442,28 @@ do
   t = tip("|Hitem:1002:0:|h")
   realprint("cowl over crown ->", t)
   expect(t:find("  Breaks Vestments of the Virtuous %(6%) = |cffff5050%-"), "a cowl over the crown breaks the 6-piece bonus, in red (" .. t .. ")")
+  -- the set line is part of the breakdown, not a second total: Item, the set, then Total (the
+  -- two added up), the verdict and the bag arrow from Total (the maintainer's ask, 2026-12-21)
+  do
+    local L = GameTooltip.lines
+    local function n(line) return tonumber((line or ""):match("= |c%x%x%x%x%x%x%x%x([%+%-][%d%.]+) HPS")) end
+    local ni, ns_, nt = n(L[2]), n(L[3]), n(L[4])
+    expect((L[2] or ""):find("^  Item = ") and (L[3] or ""):find("^  Breaks Vestments") and (L[4] or ""):find("^  Total = ")
+      and #L == 4 and ni and ns_ and nt and math.abs(nt - (ni + ns_)) < 0.11,
+      "a set it breaks: Item, the set's line and Total, which adds them up (" .. t .. ")")
+    local word = nt > 0.05 and "Upgrade" or (nt < -0.05 and "Downgrade" or "No change")
+    ns.ClearVerdicts()
+    local arrow = ns.ItemUpgrade("|Hitem:1002:0:|h")
+    expect(L[1]:find(word) and arrow == (nt > 0.05 and 1 or (nt < -0.05 and -1 or 0)),
+      "... the verdict and the bag arrow from Total (" .. L[1] .. ", arrow " .. tostring(arrow) .. ")")
+    -- Shift: the stats under Item, the set's line once, Total last
+    local realShift = IsShiftKeyDown
+    IsShiftKeyDown = function() return true end
+    local ts = tip("|Hitem:1002:0:|h")
+    IsShiftKeyDown = realShift
+    local _, sets = ts:gsub("Breaks Vestments", "")
+    expect(sets == 1 and GameTooltip.lines[#GameTooltip.lines]:find("^  Total = "), "... with Shift: the set's line once, Total last (" .. ts .. ")")
+  end
   -- the crown you wear: its worth holds the bonus up
   t = tip(CROWN)
   realprint("crown worn ->", t)

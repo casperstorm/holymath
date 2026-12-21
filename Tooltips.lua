@@ -320,7 +320,7 @@ function ns.ItemPartRows(p, link)
   table.sort(rows, function(a, b) return a.d > b.d end)
   for _, c in ipairs(p.sets or {}) do
     local verb = p.worth and "Part of" or (c.gained and "Completes" or "Breaks")
-    rows[#rows + 1] = { label = string.format("%s %s (%d)", verb, c.name, c.n), d = c.d or 0 }
+    rows[#rows + 1] = { label = string.format("%s %s (%d)", verb, c.name, c.n), d = c.d or 0, set = c }
   end
   local names = {}
   for name, n in pairs(p.others or {}) do if n ~= 0 then names[#names + 1] = name end end
@@ -620,14 +620,18 @@ local function addItemLines(tt, link)
   --       +22 Stamina           -
   local shift = shiftDown() and v.parts ~= nil
   tt.hmItemShift, tt.hmItemParts = shiftDown(), v.parts ~= nil
-  local function partLines(worth)
+  -- noSets: the set bonuses have lines of their own (an item over yours), so not here too
+  local function partLines(worth, noSets)
     if not shift then return end
     local ok, rows = pcall(ns.ItemPartRows, v.parts, link)
     if not ok then ns.LogError("itemParts", rows); return end
     for _, r in ipairs(rows) do
+      if noSets and r.set then -- skip
+      else
       local val = "-"
       if r.d then val = string.format((worth and r.d >= 0) and "%.1f" or "%+.1f", r.d) end
       tt:AddDoubleLine("    " .. r.label, GRAY .. val .. "|r", 0.62, 0.62, 0.62, 1, 1, 1)
+      end
     end
   end
   local function enchantLines(item, worth)
@@ -657,32 +661,47 @@ local function addItemLines(tt, link)
     if not shift then setLines(true) end
   elseif isSame then
     tt:AddLine(TAG .. ": equipped")
-  elseif #v.rows == 1 then
-    -- the verdict, then the value right-aligned under it, like the game's own lists; the
-    -- set bonuses it completes or breaks are in the number, and each has a line
+  elseif #v.rows == 1 and not (v.each and #v.each > 0) then
+    -- the verdict, then the value right-aligned under it, like the game's own lists
     --   Holy Math: Upgrade
     --     Over what you wear                  +20.5 HPS (+1.9%)
-    --     Completes Vestments of the Virtuous (3)  +3.1 HPS (+0.3%)
-    -- a ring or trinket: a line for each of the two you wear, best first
-    --     In place of Snake Hoop               +7.1 HPS (+0.7%)
-    --     In place of Healer's Band            -3.0 HPS (-0.3%)
-    header(v.enchant and v.enchant.total.d or v.rows[1].d)
-    if v.enchant then
-      -- an enchanted item from your bags: its enchant in place of yours
-      --   Holy Math: Upgrade
-      --     Item                  +2.1 HPS (+0.2%)
-      --     Enchant (+4 Int, +4 Spirit)  -1.0 HPS (-0.1%)
-      --     Total                 +1.1 HPS (+0.1%)
-      enchantLines(v.rows[1], false)
-    elseif v.each and #v.each > 0 then
-      for _, e in ipairs(v.each) do
-        tt:AddDoubleLine("  In place of " .. ns.ItemLinkName(e.over or nil), value(e), 1, 1, 1, 1, 1, 1)
-      end
-    else
+    -- a set bonus it completes or breaks, or an enchant on it from your bags (in place of
+    -- yours): the item on its own, each of those, and the Total the verdict is from, so a
+    -- set line never reads as a second total (the maintainer's ask, 2026-12-21)
+    --   Holy Math: Upgrade
+    --     Item                                    +6.5 HPS (+0.9%)
+    --     Breaks Vestments of the Virtuous (6)    -3.6 HPS (-0.5%)
+    --     Enchant (+4 Int, +4 Spirit)             -1.0 HPS (-0.1%)
+    --     Total                                   +1.9 HPS (+0.3%)
+    ns.FillSets(v.sets)
+    local sets = v.sets or {}
+    local en = v.enchant
+    local total = en and en.total or v.rows[1]
+    header(total.d)
+    if #sets == 0 and not en then
       tt:AddDoubleLine("  Over what you wear", value(v.rows[1]), 1, 1, 1, 1, 1, 1)
       partLines(false)
+    else
+      local item = { d = v.rows[1].d, pct = v.rows[1].pct or 0 }
+      for _, c in ipairs(sets) do item.d, item.pct = item.d - (c.d or 0), item.pct - (c.pct or 0) end
+      tt:AddDoubleLine("  Item", value(item), 1, 1, 1, 1, 1, 1)
+      partLines(false, true)
+      setLines(false)
+      if en then
+        tt:AddDoubleLine("  Enchant (" .. ns.EnchantWords(en.e) .. ")", value(en), 0.62, 0.62, 0.62, 1, 1, 1)
+      end
+      tt:AddDoubleLine("  Total", value(total), 1, 1, 1, 1, 1, 1)
     end
-    if not (shift and not (v.each and #v.each > 0)) then setLines(false) end
+  elseif #v.rows == 1 then
+    -- a ring or trinket: a line for each of the two you wear, best first, then the set
+    -- bonuses the best one completes or breaks (in its number)
+    --     In place of Snake Hoop               +7.1 HPS (+0.7%)
+    --     In place of Healer's Band            -3.0 HPS (-0.3%)
+    header(v.rows[1].d)
+    for _, e in ipairs(v.each) do
+      tt:AddDoubleLine("  In place of " .. ns.ItemLinkName(e.over or nil), value(e), 1, 1, 1, 1, 1, 1)
+    end
+    setLines(false)
   else
     --   Holy Math: Upgrade
     --     Renew filler          +16.2 HPS (+1.8%)

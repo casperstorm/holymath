@@ -1,5 +1,9 @@
 # Holy Math
 
+## 2.12.1
+
+- **Clearer item tooltips when a set bonus changes.** An item that completes or breaks a set bonus now shows its own value (Item), a line for each set bonus, and a Total. The verdict (Upgrade or Downgrade) and the bag arrow follow Total. The number was right before, but a lone "Breaks ..." line under "Over what you wear" looked like it should be taken off it again.
+
 ## 2.12.0
 
 - **A simpler window: Stats, Math and Options.** Holy Math does two things: your stats, and whether an item is better or worse (item tooltips and bag arrows).
