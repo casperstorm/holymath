@@ -72,7 +72,7 @@ timing = {
 # Oath of Light: its three effects add to Holy Light, Flash of Light and Holy Shock on the
 # Oath's target, growing with the paladin's level (points per level, from level 0)
 oath_ppl = [ef["ppl"] for ef in oath["effects"]]
-costs = {"OATH": oath["costPct"], "FAVOR": favor["costPct"]}   # percent of base mana
+costs = {"OATH": oath["costPct"] or 0, "FAVOR": favor["costPct"] or 0}   # percent of base mana (the Oath: free since 16 Dec 2026)
 
 # --- talents: value per rank, as the model uses them ------------------------------
 TALENTS = {

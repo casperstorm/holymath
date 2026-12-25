@@ -156,8 +156,8 @@ E.SHEET_SPELLS = {
 -- growing ppl per level up to ml; coefficient; cost; learned level; cast time.
 local DATA = ns.PriestData or (dofile and dofile("Models/PriestData.lua"))   -- desktop tests load it by path
 E.DATA = DATA
--- targets: "group" = your setting of people a group heal reaches (5, a full party, unless
--- you set fewer); "pomhits" = Prayer of Mending's bounces (your setting)
+-- targets: "group" = the people Prayer of Healing or Holy Nova reaches (a setting each);
+-- "pomhits" = Prayer of Mending's bounces (your setting)
 local SHAPE = { PWS = { shield = true }, POH = { targets = "group" }, NOVA = { targets = "group" }, POM = { targets = "pomhits" } }
 E.GAME_SPELLS = {}
 for key, sp in pairs(DATA.spells) do
@@ -196,8 +196,11 @@ end
 E.BaseAt = baseAt
 
 -- Litany of Light refunds part of a heal's base cost when it follows a DIFFERENT heal
--- (game data; wowsims models it the same way). These are the heals it counts.
-E.LITANY_SPELLS = { FLASH = true, LESSER = true, HEAL = true, GH = true, RENEW = true, PENANCE = true, POH = true, POM = true }
+-- (game data; wowsims models it the same way). These are the heals it counts: in raid logs each gave
+-- 10% of its cost back on 96 to 99% of the casts after a different heal (Dec 2026; Prayer of Mending's
+-- comes up to a second after the cast). Power Word: Shield never does.
+E.LITANY_SPELLS = { FLASH = true, LESSER = true, HEAL = true, GH = true, RENEW = true, PENANCE = true, POH = true, POM = true,
+                    NOVA = true }
 
 -- How many separate heal events one cast makes on one target (used to compare
 -- the model with single combat-log lines): Renew ticks 5 times, Penance 3 times,
@@ -236,7 +239,12 @@ E.RULES = {
   litany = "refund",           -- Litany of Light refunds mana when a heal follows a different one
   fiveSecond = "seconds",      -- regen pauses: mana per 5 s converted to per second (see pauseCycle)
   autoRanks = true,            -- playstyles pick the ranks that heal most
-  pomWithoutSpiritHealing = true, -- Prayer of Mending ignores Spiritual Guidance's healing (see healingFor)
+  pomTooltipWithoutSpiritHealing = true, -- Prayer of Mending's TOOLTIP leaves out Spiritual Guidance's healing (see tipHealing)
+  pomCrit = 0.016,             -- Prayer of Mending's crit has yours in it twice (Holy Specialization once), less this: 27% where
+                               -- direct heals crit 17% (2.4 million heals of 24,258 Holy priests, 18-25 Dec 2026: 1% crit on gear
+                               -- gave it 1.9 points and the other heals 1, and it is within 3 points at every talent rank)
+  impPWSOnBase = true,         -- Improved Power Word: Shield raises the shield's own amount, not your healing power's share
+                               -- (15,190 priests with 3/3 in the same logs: within 1% that way, 120 healing power off the other)
   selfOverheal = true,         -- Holy Binding's heal on you has its own overheal (overheal.SELF), see E.OverhealFor
   critPerInt = "game",         -- intellect -> crit by level (E.CritPerInt); the sheet uses 1 / 60 at every level
   aegisFromCrit = true,        -- Divine Aegis: a share of the crit's own amount, at most its cap per heal (the sheet: of the non-crit heal)
@@ -247,18 +255,20 @@ E.SHEET_RULES = { table = "sheet", talents = "sheet", downrank = "learned", down
                   twinDiscOnShield = true, litany = "discount", fiveSecond = "sheet" }
 
 
--- The healing power a spell gets. Prayer of Mending, in the client's own tooltips,
--- ignores the part of your healing power that Spiritual Guidance gives you from
--- spirit: two dumps (20 Nov 2026) - 259 at 175 healing (no Spiritual Guidance) and
--- 287 at 224 = 175 + 49 from Spiritual Guidance - only fit (172 + 0.429 x 175) with
--- Twin Disciplines and Spiritual Healing applied. st.healingFromSpirit is that part.
-local function healingFor(key, st, rules)
-  if key == "POM" and (rules or E.RULES).pomWithoutSpiritHealing then
+-- The healing power a spell's TOOLTIP counts. Prayer of Mending's leaves out the part of
+-- your healing power that Spiritual Guidance gives you from spirit: two dumps (20 Nov
+-- 2026) - 259 at 175 healing (no Spiritual Guidance) and 287 at 224 = 175 + 49 from
+-- Spiritual Guidance - only fit (172 + 0.429 x 175) with Twin Disciplines and Spiritual
+-- Healing applied. st.healingFromSpirit is that part. The heal itself does get it: in raid
+-- logs (19,084 Holy priests, Dec 2026) it is 5.7% more than the tooltip's number, what
+-- Spiritual Guidance adds.
+local function tipHealing(key, st, rules)
+  if key == "POM" and (rules or E.RULES).pomTooltipWithoutSpiritHealing then
     return max(0, st.healing - (st.healingFromSpirit or 0))
   end
   return st.healing
 end
-E.HealingFor = healingFor
+E.TipHealing = tipHealing
 
 -- Spell crit (percent) one point of intellect gives, by level 1-60: the game's table
 -- (a priest's row of the client's spell-crit-per-intellect data, as Spell Coda carries it,
@@ -310,19 +320,17 @@ end
 ---------------------------------------------------------------------------
 
 ---------------------------------------------------------------------------
--- Overheal by raid size (19 Dec 2026): each spell's overheal (Power Word: Shield's: absorb left
--- unused) for the 6 best-ranked priests per boss on Warcraft Logs, Dec 2026: 10 = Barrow Deeps
--- (19 fights), 20 = Hyjal Summit (156), 40 = Onyxia (12). Healing and overheal summed over the
--- fights. Not in those logs, so the sheet's guesses: 5-man (all of it), Heal, Holy Nova, and Prayer
--- of Healing at 40 (20's). Top players waste less than most (the maintainer's own Hyjal kills:
--- Penance 50%, shields 18%), so set yours in Your spells if you know them. The game's own settings
--- (Core.lua) start at 20 and pick a table when you change Raid size.
-E.RAID_SIZES, E.RAID_SIZE_DEFAULT = { 5, 10, 20, 40 }, 20
-E.RAID_OVERHEAL = {
+-- Your starting overheal per spell (Power Word: Shield's: absorb left unused), as measured on
+-- Warcraft Logs: 23,617 raid boss kills of 18-25 Dec 2026 with 32,340 Holy and Discipline Priests,
+-- healing and overheal summed, every boss counting the same. The two specs are within 5 points on
+-- every spell both cast. SELF is Holy Binding's heal on you; Binding Heal is set as Flash Heal.
+E.RAID_OVERHEAL = { RENEW = 0.39, PWS = 0.12, GH = 0.21, POH = 0.27, PENANCE = 0.27, FLASH = 0.15, BH = 0.15, POM = 0.23,
+                    LESSER = 0.29, HEAL = 0.22, NOVA = 0.44, SELF = 0.67 }
+-- Until 24 Dec 2026 a Raid size setting filled overheal in from one of these (5: E.DEFAULTS'). A saved
+-- number that is still its size's goes to the one above (Models/Engine.lua E.MigrateSettings).
+E.OLD_RAID_OVERHEAL = {
   [10] = { RENEW = 0.22, PWS = 0.08, GH = 0.09, POH = 0.11, PENANCE = 0.16, FLASH = 0.07, BH = 0.07, POM = 0.12,
            LESSER = 0.16, HEAL = 0.11, NOVA = 0.45, SELF = 0.67 },
-  [20] = { RENEW = 0.26, PWS = 0.08, GH = 0.06, POH = 0.22, PENANCE = 0.21, FLASH = 0.09, BH = 0.09, POM = 0.13,
-           LESSER = 0.16, HEAL = 0.11, NOVA = 0.45, SELF = 0.62 },
   [40] = { RENEW = 0.45, PWS = 0.25, GH = 0.17, POH = 0.22, PENANCE = 0.28, FLASH = 0.13, BH = 0.13, POM = 0.29,
            LESSER = 0.57, HEAL = 0.11, NOVA = 0.45, SELF = 0.83 },
 }
@@ -362,7 +370,17 @@ E.DEFAULTS = {
   },
 }
 
-E.RAID_OVERHEAL[5] = copy(E.DEFAULTS.settings.overheal)
+E.OLD_RAID_OVERHEAL[5] = copy(E.DEFAULTS.settings.overheal)
+
+-- What the settings start at, measured like E.RAID_OVERHEAL above: heals from one Prayer of Mending
+-- (every hit, overheal too; cut short by the next cast), people one Prayer of Healing and one Holy
+-- Nova hit, and the share of heals Litany of Light gives mana back on.
+E.RAID_DEFAULTS = { pomHits = 3.74, pohHits = 4.77, novaHits = 2.94, litanyAlternation = 0.62 }
+-- What they started at before: a saved setting still at one of these moves on to the measured
+-- number (Models/Engine.lua E.MigrateToLogs).
+E.OLD_DEFAULTS = { pomHits = 3, litanyAlternation = 0.5,
+  overheal = { RENEW = 0.26, PWS = 0.08, GH = 0.06, POH = 0.22, PENANCE = 0.21, FLASH = 0.09, BH = 0.09, POM = 0.13,
+               LESSER = 0.16, HEAL = 0.11, NOVA = 0.45, SELF = 0.62 } }
 
 local function curve(name, rank)
   local c = DATA.talents[name]
@@ -563,6 +581,13 @@ function E.OverhealFor(key, sp, set)
   return oh * (1 - mine) + (set.overheal.SELF or oh) * mine
 end
 
+-- Power Word: Shield's absorb: Improved Power Word: Shield on its own amount only (E.RULES),
+-- or on all of it, with Twin Disciplines on your healing power (the sheet).
+local function shieldOf(base, coeff, healing, t, rules)
+  if rules.impPWSOnBase then return base * t.impPWS + coeff * healing end
+  return (base + coeff * (rules.twinDiscOnShield and t.twinDisc or 1) * healing) * t.impPWS
+end
+
 ---------------------------------------------------------------------------
 -- One spell rank at the given final stats (sheet Spells row: J..O, P, Q).
 -- lean: without the working (parts), for the fight model's own sums.
@@ -586,11 +611,11 @@ function E.Spell(key, rankIdx, st, t, set, lean)
   local rankCost = rk.cost
   local bodies = sp.bodies or ((key == "FLASH" and (t.holyBinding or 0) > 0) and (1 + t.holyBinding)) or 1
   local heal, crit = 0, st.crit
-  if sp.shield then
-    heal = (base + coeff * (rules.twinDiscOnShield and t.twinDisc or 1) * healingFor(key, st, rules)) * t.impPWS
+  if key == "POM" and rules.pomCrit then crit = max(0, min(1, 2 * crit - t.holySpec - rules.pomCrit)) end
+  if sp.shield then heal = shieldOf(base, coeff, st.healing, t, rules)
   else
     local tm = talentMult(key, t)
-    heal = (base * tm + coeff * tm * healingFor(key, st, rules)) * bodies
+    heal = (base * tm + coeff * tm * st.healing) * bodies
   end
   local expected = sp.shield and heal or heal * ((1 - crit) + crit * st.critMulti)
   local aegis = sp.shield and 0 or aegisFor(heal, crit, key, bodies, st, t, rules)
@@ -603,7 +628,7 @@ function E.Spell(key, rankIdx, st, t, set, lean)
     cost = cost - refund
   end
   cost = max(cost, 1)        -- only your own values (Math tab) could take it lower
-  local targets = sp.targets == "pomhits" and set.pomHits or sp.targets == "group" and (set.groupHits or 5) or (sp.targets or 1)
+  local targets = sp.targets == "pomhits" and set.pomHits or sp.targets == "group" and (set[key == "POH" and "pohHits" or "novaHits"] or set.groupHits or 5) or (sp.targets or 1)
   -- Renewed Hope variants (crit chance with the talent's bonus, crits fixed at 1.5x)
   local rcrit = crit + t.renewedHopeCrit
   local expectedRH = sp.shield and heal or heal * ((1 - rcrit) + rcrit * st.critMulti)
@@ -621,7 +646,8 @@ function E.Spell(key, rankIdx, st, t, set, lean)
       base = base, baseCalc = rk.bp and (rk.bp + rk.ppl * max(0, ((rk.ml and rk.ml > 0) and min(st.level, rk.ml) or st.level) - rk.bl)),
       bp = rk.bp, ppl = rk.ppl, bl = rk.bl, ml = rk.ml,
       fullCoeff = full, power = power,
-      healing = healingFor(key, st, rules), talentMult = sp.shield and t.impPWS or talentMult(key, t),
+      healing = st.healing, talentMult = sp.shield and t.impPWS or talentMult(key, t),
+      multOnBase = sp.shield and rules.impPWSOnBase and true or false,
       shield = sp.shield and true or false, crit = crit, critMulti = st.critMulti, daMulti = t.daMulti,
       aegisFromCrit = rules.aegisFromCrit and true or false, daCap = (t.daCapPerLevel or 0) * (st.level or 60),
       castBase = ct, haste = st.haste, divineFury = (key == "GH" or key == "HEAL") and t.divineFury or 0,
@@ -677,6 +703,8 @@ end
 
 -- The model's number for the same thing.
 function E.ModelTooltipHeal(key, rank, st, t, set)
+  local tip = tipHealing(key, st, set.rules)
+  if tip ~= st.healing then st = setmetatable({ healing = tip }, { __index = st }) end
   local sp = E.Spell(key, rank, st, t, set)
   return sp.heal / sp.bodies
 end
@@ -688,9 +716,10 @@ local function baseFromClient(key, rank, h, st, t, set)
   local rules = set.rules or E.RULES
   local coeff = rankCoeff(rk, def.coeff, st.level, rules)
   if def.shield then
-    return h / t.impPWS - coeff * (rules.twinDiscOnShield and t.twinDisc or 1) * healingFor(key, st, rules)
+    if rules.impPWSOnBase then return (h - coeff * st.healing) / t.impPWS end
+    return h / t.impPWS - coeff * (rules.twinDiscOnShield and t.twinDisc or 1) * st.healing
   end
-  return h / talentMult(key, t) - coeff * healingFor(key, st, rules)
+  return h / talentMult(key, t) - coeff * tipHealing(key, st, rules)
 end
 
 -- spells = { { key=, rank=, cost=, desc=, castTime= (ms) }, ... } read from the game.
@@ -1654,7 +1683,6 @@ E.WEIGHT_STATS = { "healing", "int", "crit", "haste", "mp5", "spirit" }
 -- the fight model changes. The built-ins (E.BUILTIN_ROTATIONS) never change: an
 -- edited one is saved apart and put in their place by E.SetPlaystyles.
 ---------------------------------------------------------------------------
-E.PALETTE = { "POM", "PENANCE", "PWS", "RENEW", "LESSER", "HEAL", "FLASH", "GH", "POH", "NOVA" }
 E.STEP_NEEDS = { POM = "pom", PENANCE = "penance", BH = "bindingHeal" }
 E.MAX_STEPS = 8
 E.MAX_PLAYSTYLE_NAME = 32
@@ -1715,16 +1743,8 @@ function E.HowText(d)
   return "?"
 end
 
--- A new block's starting choices: on cooldown if it has one, Renew kept up, else
--- twice a minute; single-target heals on the tank.
+-- group heals (the others go on the tank)
 local GROUP_HEALS = { RENEW = true, POH = true, NOVA = true }
-function E.NewStep(key, rank)
-  local d = { spell = key, rank = rank, tank = not GROUP_HEALS[key] or nil }
-  if E.StepHasCooldown(key) then d.how = "cd"
-  elseif E.StepCanKeepUp(key) then d.how = "up"
-  else d.how, d.n = "pm", 2 end
-  return d
-end
 
 -- "Prayer of Mending on cooldown on the tank, ..., then Renew to fill the rest."
 function E.PlaystyleSummary(def)

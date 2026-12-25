@@ -7,15 +7,17 @@
      spell data): Models/PaladinData.lua, made by tools/gen_paladin_data.py.
        * Flash of Light, Holy Light, Holy Shock: base heal + coefficient x healing power,
          then Healing Light (+4/8/12%). Downranking as for every class (E.Downrank).
-       * Oath of Light (one ally, 1 hour): Holy Light +400, Flash of Light +115, Holy Shock
-         +230 on that ally, at level 60 (they grow with your level), times the rank's coefficient
-         (after downranking), as DoubleZug's sheet has it: a low rank gets little of it. wowsims
-         gives every rank the full bonus (its own note: not yet checked in game).
+       * Oath of Light (one ally, 1 hour): Holy Light and Holy Shock +600, Flash of Light +350
+         on that ally at level 60 (they grow with your level; raised by the patch of 16 Dec 2026),
+         added to the base heal, so Healing Light raises it too. A rank learned more than 12 levels
+         below yours gets less, (its level + 32 - yours) / 20, and an old one nothing. Raid logs
+         after the patch show exactly this. The Oath itself costs nothing.
        * Holy Power: the crit's bonus grows by 10..50%: 150% becomes 175% at 5/5 (as its
          tooltip and DoubleZug's sheet have it; a player saw 1287 against about 722).
-       * Illumination: a crit of Flash of Light, Holy Light or Holy Shock gives back 50% of
-         the spell's base cost (20..100% of the time). Light's Vigil: once per Vigil, when
-         any of its heals crits (players confirm).
+       * Illumination: a crit of Flash of Light, Holy Light or Holy Shock gives back 70% of
+         the spell's base cost (20..100% of the time; 50% before the patch of 16 Dec 2026).
+         Light's Vigil: once per Vigil, when any of its heals crits, 70% of what the Vigil cost
+         before that patch made it cheaper (raid logs).
        * Infusion of Light: a crit of Flash of Light or Holy Shock takes 0.5/1 s off the next
          Holy Light within 15 s.
        * Holy Shock: instant, 10 s cooldown. Boundless Light: +15/30% crit on someone
@@ -26,14 +28,14 @@
        * Divine Favor: every 2 min, the next heal crits (counted on your biggest heal).
        * Reverence: 15/30% of your spirit regen goes on while casting.
 
-     Settings of its own (the Stats tab): oathShare (the share of your heals that land on
+     Settings of its own (set on the Math tab): oathShare (the share of your heals that land on
      your Oath's target, usually the tank) and vigilHits (the people one Light's Vigil heals).
 
      DoubleZug's "Forever Paladin 1.0" sheet is reproduced under E.SHEET_RULES by
      tests/run_tests.lua, as a check of the working; where the sheet and wowsims differ
      (Holy Power's crit, Oath of Light on low ranks, Illumination on Light's Vigil),
-     the model follows the sheet: Holy Power and Illumination on Light's Vigil were checked
-     in game by players; Oath of Light on low ranks is the sheet's until someone checks it.
+     the model follows raid logs: they agree with the sheet on Holy Power (a crit heals 175%)
+     and on one Illumination a Vigil, and with neither on Oath of Light (above).
 ]]--
 
 local _, ns = ...
@@ -63,9 +65,6 @@ E.TALENT_NAMES = {
 
 -- Talents that teach a spell (the What if counts the spell's highest rank for your level).
 E.TALENT_TEACHES = { holyShock = "SHOCK", lightsVigil = "VIGIL" }
--- Talents whose crit is on the character sheet already (the What if moves it with the rank).
-E.SHEET_CRIT_TALENTS = { "conviction" }
-
 -- Short names for /hm set oh <spell> <percent>
 E.OVERHEAL_ALIASES = { flash = "FLASH", fol = "FLASH", hl = "HL", holy = "HL", shock = "SHOCK", vigil = "VIGIL" }
 
@@ -167,13 +166,19 @@ E.RULES = {
   -- Holy Power on the crit's bonus only: 150% + 50% x 1.5 = 175%. wowsims multiplies the whole
   -- crit (225%), but a crit seen in game (1287 against about 722) fits 175%, as the tooltip reads.
   holyPower = "bonusOnly",
-  -- Oath of Light: its bonus x the rank's coefficient (after downranking), not raised by Healing
-  -- Light, as DoubleZug's sheet has it. wowsims gives every rank the full bonus; unchecked in game.
-  oath = "scaled",
+  -- Oath of Light (as patched on 16 Dec 2026): a flat bonus, less on a rank learned far below your
+  -- level, raised by Healing Light, with no part of your healing power (wowsims' formula). Checked
+  -- on raid logs of 18-25 Dec 2026: Flash of Light, Holy Light and Holy Shock on the Oath's target
+  -- heal within 2% of it.
+  oath = "level",
   -- Illumination on Light's Vigil: the talent's own text names it, and a Holy Paladin confirmed it
-  -- in game (wowsims' code leaves it out). One refund of the Vigil's base cost when any of its
-  -- heals crits, as DoubleZug's sheet counts it (once per Vigil, however many crit: also confirmed).
+  -- in game (wowsims' code leaves it out). One refund when any of its heals crits, as DoubleZug's
+  -- sheet counts it (once per Vigil, however many crit: also confirmed). Raid logs show it too.
   vigilIllumination = true,
+  -- Illumination's refund as raid logs show the mana come back (18-25 Dec 2026): 70% of the spell's
+  -- base cost, where the game data's row says 50; and a Vigil's is still 70% of what it cost
+  -- before the patch of 16 Dec 2026 made it cheaper.
+  illuminationRefund = 0.7, vigilRefundOf = { 730, 1000, 1340 },
 }
 E.SHEET_RULES = { table = "sheet", talents = "sheet", downrank = "learned", downrankFreeLevels = 16, fiveSecond = "sheet",
                   holyPower = "bonusOnly",     -- the sheet: 150% + 0.25 = 175%
@@ -233,6 +238,16 @@ E.DEFAULTS = {
   },
 }
 
+-- What the settings start at, measured on Warcraft Logs: 23,617 raid boss kills of 18-25 Dec 2026 (after the
+-- patch of 16 Dec), 14,810 Holy Paladins in them, every boss counting the same. oathShare: of the casts
+-- made while an Oath is up, those on its target (Flash of Light 38%, Holy Light 37%, Holy Shock 25%);
+-- vigilHits: heals from one Light's Vigil. Overheal is healing and overheal summed.
+E.RAID_DEFAULTS = { oathShare = 0.38, vigilHits = 4.57 }
+E.RAID_OVERHEAL = { FLASH = 0.22, HL = 0.17, SHOCK = 0.18, VIGIL = 0.38 }
+-- What they started at before (guesses): a saved setting still at one of these moves on to the
+-- measured number (Models/Engine.lua E.MigrateToLogs).
+E.OLD_DEFAULTS = { oathShare = 0.8, vigilHits = 5, overheal = { FLASH = 0.15, HL = 0.20, SHOCK = 0.15, VIGIL = 0.25 } }
+
 local function curve(name, rank)
   local c = DATA.talents[name]
   if not c or not rank or rank <= 0 then return 0 end
@@ -247,7 +262,7 @@ local function talentsFrom(tr, rules)
       healingLight = curve("healingLight", tr.healingLight) / 100,
       reverence = curve("reverence", tr.reverence) / 100,
       illumination = curve("illumination", tr.illumination) / 100,
-      illuminationRefund = ((DATA.talents.illuminationRefund or { 50 })[1]) / 100,
+      illuminationRefund = (rules or E.RULES).illuminationRefund or ((DATA.talents.illuminationRefund or { 50 })[1]) / 100,
       infusion = curve("infusionOfLight", tr.infusionOfLight),           -- seconds off the next Holy Light
       holyPower = curve("holyPower", tr.holyPower) / 100,
       divineIntellect = curve("divineIntellect", tr.divineIntellect) / 100,
@@ -349,13 +364,14 @@ function E.CritMultiplier(st, t, rules)
 end
 
 -- Oath of Light's bonus to one cast of this spell on its target: points per level x your level
--- (400/115/230 at 60). "scaled" (DoubleZug's sheet, and the game rules): x the rank's coefficient,
--- after downranking, so a low rank gets little of it; "flat" (wowsims): the full bonus on every rank.
-local function oathBonus(key, level, coeff, rules)
+-- (600/350/600 at 60). "level" (the game rules): less on a rank learned long ago, the same share a
+-- proc gets from it: (the level it is learned + 32 - yours) / 20, from 0 to 1. "scaled" (DoubleZug's
+-- sheet): x the rank's coefficient, after downranking.
+local function oathBonus(key, level, coeff, rules, rk)
   local full = (rules.table == "sheet") and (SHEET_OATH[key] or 0)
     or ((DATA.oathPerLevel or {})[key] or 0) * (level or 60)
   if rules.oath == "scaled" then return full * coeff end
-  return full
+  return full * max(0, min(1, ((rk.lvl or 60) + 32 - (level or 60)) / 20))
 end
 
 function E.OverhealFor(key, sp, set) return set.overheal[key] or 0 end
@@ -377,7 +393,7 @@ function E.Spell(key, rankIdx, st, t, set)
   local hl = HEALING_LIGHT[key] and (1 + t.healingLight) or 1
   local share = 0
   if OATH_SPELLS[key] and t.oath and not (key == "SHOCK" and rules.shockOffOath) then share = min(1, max(0, set.oathShare or 0)) end
-  local oath = OATH_SPELLS[key] and oathBonus(key, st.level, coeff, rules) or 0
+  local oath = OATH_SPELLS[key] and oathBonus(key, st.level, coeff, rules, rk) or 0
   local healOff = (base + coeff * st.healing) * hl
   local healOn = (rules.oath == "scaled") and (healOff + oath) or ((base + oath + coeff * st.healing) * hl)
   local heal = healOff * (1 - share) + healOn * share
@@ -393,7 +409,8 @@ function E.Spell(key, rankIdx, st, t, set)
   local illumChance = 0
   if ILLUMINATION[key] then illumChance = crit
   elseif key == "VIGIL" and rules.vigilIllumination then illumChance = 1 - (1 - cOn) ^ targets end
-  local refund = illumChance * t.illumination * t.illuminationRefund * raw
+  local refundOf = key == "VIGIL" and rules.vigilRefundOf and rules.vigilRefundOf[rankIdx] or raw
+  local refund = illumChance * t.illumination * t.illuminationRefund * refundOf
   cost = max(1, cost - refund)
   return {
     key = key, rank = rankIdx, name = sp.name, cast = cast, coeff = coeff, bodies = 1,
@@ -405,7 +422,7 @@ function E.Spell(key, rankIdx, st, t, set)
               power = (full and full > 0) and coeff / full or 1, healing = st.healing, healingLight = hl,
               oath = oath, oathShare = share, crit = crit, critOff = cOff, critOn = cOn, critMulti = cm,
               castBase = ct, haste = st.haste, rankCost = raw, benediction = INSTANT[key] and t.benediction or 0,
-              refund = refund, illumChance = illumChance, cast = cast },
+              refund = refund, refundOf = refundOf, illumChance = illumChance, cast = cast },
   }
 end
 
@@ -1064,7 +1081,8 @@ end
 -- Saved settings from older versions, brought up to date.
 function E.MigrateSettings(s)
   if type(s) ~= "table" then return false end
-  return E.MigratePotions(s)
+  local changed = E.MigratePotions(s)
+  return E.MigrateToLogs(s) or changed
 end
 
 return E

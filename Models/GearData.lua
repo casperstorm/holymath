@@ -428,7 +428,7 @@ local D = {
     {15609,"Bonelink Armor of the Elder",12746,5,42,2,0,0,0,0,0,3,0,7,15,8,0,0,0,64,2,0}, {15609,"Bonelink Armor of the Physician",12748,5,42,2,0,0,0,0,0,3,0,14,8,0,0,0,0,64,2,0},
     {15609,"Bonelink Armor of the Prophet",12749,5,42,2,0,0,0,0,0,3,0,14,15,8,0,0,0,64,2,0}, {15609,"Bonelink Armor of the Hierophant",12750,5,42,2,0,0,0,0,0,3,0,14,0,8,0,0,0,64,2,0},
     {20642,"Antiquated Nobleman's Tunic",0,5,42,2,0,0,0,0,0,2,0,13,10,0,0,0,0,2,3,0}, {274639,"Sacrificial Chain Vest",0,5,42,3,0,0,0,0,0,3,0,0,6,16,0,0,0,1,2,{56}},
-    {282008,"Wyrmak's Cuirass",0,5,42,3,0,0,0,0,0,3,0,11,0,0,0,0,0,1,2,{39}}, {940,"Robes of Insight",0,5,42,4,0,0,0,0,0,3,0,33,24,0,0,0,0,64,3,0,{{aura=18820,cd=600,cost=200,d=12,n=1,use=1}}},
+    {282008,"Wyrmak's Cuirass",0,5,42,3,0,0,0,0,0,3,0,11,0,0,0,0,0,1,2,{39}}, {940,"Robes of Insight",0,5,42,4,0,0,0,0,0,3,0,33,24,0,0,0,0,64,3,0,{{aura=18820,cd=600,cost=200,d=12,use=1}}},
     {9415,"Grimlok's Tribal Vestments",0,5,42,3,0,0,0,0,0,3,0,29,5,14,0,0,0,1,3,{51}}, {10827,"Surveyor's Tunic",0,5,43,2,0,0,0,0,0,3,0,0,0,15,0,0,0,2,2,0},
     {21311,"Earth Warder's Vest",0,5,43,2,0,0,0,0,0,3,0,0,13,0,6,0,0,2,3,0}, {7538,"Champion's Armor of the Eagle",12718,5,43,2,0,0,0,0,0,2,2,0,13,0,0,0,0,32,2,0},
     {7538,"Champion's Armor of the Whale",12719,5,43,2,0,0,0,0,0,2,2,0,0,13,0,0,0,32,2,0}, {7538,"Champion's Armor of the Owl",12720,5,43,2,0,0,0,0,0,2,2,0,13,13,0,0,0,32,2,0},
@@ -4654,7 +4654,8 @@ local D = {
   },
 }
 -- Holy Math has models for priests and paladins: another class leaves the rows unread (and lets them go);
--- each keeps the items it can wear
+-- in the game each keeps the items it can wear that belong to a set or have an effect: all the addon
+-- reads since the Gear tab went. Outside it (tests, tools) every item is there
 local class = UnitClass and select(2, UnitClass("player"))
 local bit = ({ PRIEST = 1, PALADIN = 2 })[class or ""]
 if ns and class and not bit then D.rows = nil; return D end
@@ -4662,7 +4663,7 @@ local SLOTS = { "head", "neck", "shoulder", "back", "chest", "wrist", "hands", "
 local PROFS = { "", "Alchemy", "Blacksmithing", "Enchanting", "Engineering", "Herbalism", "Inscription", "Jewelcrafting", "Leatherworking", "Mining", "Skinning", "Tailoring" }
 -- the rows as tables, once at load
 D.items = {}
-for _, r in ipairs(D.rows) do if not (ns and bit) or r[21] % (bit * 2) >= bit then
+for _, r in ipairs(D.rows) do if not (ns and bit) or (r[21] % (bit * 2) >= bit and (r[10] ~= 0 or r[23])) then
   local stats = {}
   for j, k in ipairs({ "healing", "int", "spirit", "mp5", "critR", "hasteR" }) do
     if r[13 + j] ~= 0 then stats[k] = r[13 + j] end

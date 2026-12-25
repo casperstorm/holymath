@@ -34,6 +34,10 @@ local STATS = { "healing", "int", "spirit", "mp5", "crit", "haste" }
 -- length, cps your casts a second, casts = { spell key = casts in the fight }, oh the
 -- overheal on a heal of your own, potionMana the mana your potions give in the fight,
 -- E.PotionPlan's potionMana): stats on average, and healing a second.
+--   a use in raids (ctx.uses, Models/RaidValues.lua RV.USES): how often healers who wear it
+--     used it in a boss kill, and the share of the fight its buff was up, straight from raid
+--     logs. (A proc can have its share there too.) One nobody wears: the rule below, times ctx.useRate, the share of the uses there
+--     was time for that healers made of the others
 --   a use: used at the pull when it's ready, and again as soon as it's ready during the
 --     fight, with a fight starting every pull seconds (the setting Time between pulls,
 --     10 minutes unless set) and its cooldown running on between fights; worked out
@@ -109,13 +113,18 @@ function GS.Effects(it, ctx)
       share = 0
     elseif f.use then
       local uses
-      uses, share = useSchedule(f.cd or 0, f.d or 0, fl, pull)
+      local seen = ctx.uses and ctx.uses[f.aura]
+      if seen then uses, share = seen[1], seen[2]
+      else
+        uses, share = useSchedule(f.cd or 0, f.d or 0, fl, pull)
+        local rate = ctx.useRate or 1
+        uses, share = uses * rate, share * rate
+      end
       if f.mana then add.mp5 = (add.mp5 or 0) + f.mana * uses / fl * 5 end
       if f.heal then heal = heal + f.heal * uses / fl * (1 - (ctx.oh or 0)) end
       if f.cost then
-        -- mana off the next spell (n), or off every spell while it's up
-        local casts = f.n and (f.n * uses) or ((ctx.cps or 0) * share * fl)
-        add.mp5 = (add.mp5 or 0) + f.cost * casts / fl * 5
+        -- mana off every spell while it's up
+        add.mp5 = (add.mp5 or 0) + f.cost * (ctx.cps or 0) * share * 5
       end
     else
       -- a proc on one named spell (Dormant Heart on Greater Heal) rolls on that spell's casts,
@@ -127,6 +136,8 @@ function GS.Effects(it, ctx)
       if rate <= 0 then share = 0
       elseif (f.icd or 0) > 0 then share = math.min(1, (f.d or 0) / (f.icd + 1 / rate))
       else share = procShare(rate, f.d or 0, fl, carried) end
+      local seen = ctx.uses and ctx.uses[f.aura]
+      if seen then share = seen[2] end
     end
     for _, k in ipairs({ "healing", "int", "spirit", "mp5", "crit" }) do
       if f[k] then add[k] = (add[k] or 0) + f[k] * share end

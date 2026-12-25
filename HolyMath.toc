@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Holy Math
-## Notes: The maths behind a healing priest or Holy Paladin, on your live stats and the game's own spell data (via wowsims): item upgrades in healing per second, and what each spell rank heals.
+## Notes: The maths behind a healing priest or Holy Paladin, on your live stats and the game's own spell data (via wowsims): which item is better for you, from raid logs, and what each spell rank heals.
 ## Author: casperstorm
 ## Version: @project-version@
 ## SavedVariables: HolyMathDB
@@ -10,6 +10,7 @@
 ## X-License: GPL-3.0
 
 Models\Engine.lua
+Models\RaidValues.lua
 Models\PriestData.lua
 Models\GearData.lua
 Models\Priest.lua

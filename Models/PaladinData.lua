@@ -1,5 +1,5 @@
 --[[ Holy Math - Models/PaladinData.lua  (GENERATED - do not edit by hand)
-     Made by tools/gen_paladin_data.py from wowsims/forever, commit 71ed493ea2a572dcdbdafc5f9d1a90cc8f5b96fe 2026-12-03.
+     Made by tools/gen_paladin_data.py from wowsims/forever, commit 4b82871818aac47f9f29cd9bcafd3858acb97c97 2026-12-25.
      The numbers are the game's own spell data as wowsims extracted it from the Forever client.
 
      Per rank, for ONE cast on ONE target: bp = base heal at the rank's base level bl,
@@ -20,7 +20,7 @@
 
 local _, ns = ...
 local D = {
-  source = "wowsims/forever 71ed493ea2a572dcdbdafc5f9d1a90cc8f5b96fe 2026-12-03",
+  source = "wowsims/forever 4b82871818aac47f9f29cd9bcafd3858acb97c97 2026-12-25",
   regen = { base = 6.25, perSpirit = 0.125 },  -- mana per second from spirit: base + spirit x perSpirit
   critPerInt60 = 0.0167,  -- spell crit (percent) per point of intellect at level 60
   baseMana60 = 1512,  -- base mana at level 60 (Oath of Light and Divine Favor cost a share of it)
@@ -45,15 +45,15 @@ local D = {
       { id = 25292, cost = 660, lvl = 60, bl = 60, ml = 65, bp = 1580, ppl = 5.8, coeff = 0.714, cast = 2500 },
     } },
     SHOCK = { name = "Holy Shock", ranks = {
-      { id = 1311606, cost = 160, lvl = 30, bl = 30, ml = 37, bp = 114, ppl = 0, coeff = 0.429, cast = 0 },
-      { id = 20473, cost = 225, lvl = 40, bl = 40, ml = 47, bp = 156, ppl = 0, coeff = 0.429, cast = 0 },
-      { id = 20929, cost = 275, lvl = 48, bl = 48, ml = 55, bp = 230, ppl = 0, coeff = 0.429, cast = 0 },
-      { id = 20930, cost = 325, lvl = 56, bl = 56, ml = 60, bp = 320, ppl = 0, coeff = 0.429, cast = 0 },
+      { id = 1311606, cost = 160, lvl = 30, bl = 30, ml = 37, bp = 274, ppl = 0, coeff = 0.429, cast = 0 },
+      { id = 20473, cost = 225, lvl = 40, bl = 40, ml = 47, bp = 374, ppl = 0, coeff = 0.429, cast = 0 },
+      { id = 20929, cost = 275, lvl = 48, bl = 48, ml = 55, bp = 552, ppl = 0, coeff = 0.429, cast = 0 },
+      { id = 20930, cost = 325, lvl = 56, bl = 56, ml = 60, bp = 768, ppl = 0, coeff = 0.429, cast = 0 },
     } },
     VIGIL = { name = "Light's Vigil", ranks = {
-      { id = 1310911, cost = 730, lvl = 40, bl = 40, ml = 49, bp = 324, ppl = 1.2, coeff = 0.143, cast = 1500 },
-      { id = 1311590, cost = 1000, lvl = 50, bl = 50, ml = 59, bp = 487, ppl = 1.5, coeff = 0.143, cast = 1500 },
-      { id = 1311595, cost = 1340, lvl = 60, bl = 60, ml = 69, bp = 704, ppl = 1.8, coeff = 0.143, cast = 1500 },
+      { id = 1310911, cost = 585, lvl = 40, bl = 40, ml = 49, bp = 324, ppl = 1.2, coeff = 0.143, cast = 1500 },
+      { id = 1311590, cost = 800, lvl = 50, bl = 50, ml = 59, bp = 487, ppl = 1.5, coeff = 0.143, cast = 1500 },
+      { id = 1311595, cost = 1070, lvl = 60, bl = 60, ml = 69, bp = 704, ppl = 1.8, coeff = 0.143, cast = 1500 },
     } },
   },
   timing = {  -- seconds: cd = its own cooldown, dur = how long it lasts
@@ -64,8 +64,8 @@ local D = {
     INFUSION = { dur = 15 },
   },
   -- Oath of Light on its target: healing added per paladin level (Holy Light, Flash of Light, Holy Shock)
-  oathPerLevel = { HL = 6.66667, FLASH = 1.91667, SHOCK = 3.83333 },
-  costPct = { OATH = 8, FAVOR = 4 },  -- percent of base mana
+  oathPerLevel = { HL = 10, FLASH = 5.83334, SHOCK = 10 },
+  costPct = { OATH = 0, FAVOR = 4 },  -- percent of base mana
   talents = {  -- value per rank (percent; seconds: infusionOfLight)
     healingLight = { 4, 8, 12 },
     reverence = { 15, 30 },

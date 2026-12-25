@@ -1,5 +1,17 @@
 # Holy Math
 
+## 2.13.0
+
+- **Gear is valued with real raid kills.** What a stat on gear is worth now comes from raid boss kills on Warcraft Logs (December 2026): what it was worth to healers of your spec as they really played. There is a table each for Holy Priest, Discipline Priest and Holy Paladin, and your spec is read from your talents. Your own talents, race and buffs still decide what an item gives you. It's made for raids; dungeons aren't in it.
+- **Everything about gear is in healing power.** Item tooltips no longer show HPS. Less than 1 healing power either way is **About equal**, with no bag arrow.
+- **Nothing to set up for gear.** Playstyles, HPS, fight length, raid size, mana and potion settings are gone. The Stats tab shows your spec and what each stat is worth.
+- **Spell settings are on the Math tab only**, and start at what 23,617 raid kills show: overheal for every spell, 3.74 heals per Prayer of Mending, 4.77 people per Prayer of Healing, 2.94 per Holy Nova, and Litany of Light on 62% of heals. Paladins: 38% of heals on your Oath's target and 4.57 people per Light's Vigil. A setting you never changed moves to the new number; one you set yourself stays.
+- **The 16 December patch for Holy Paladins:** Holy Shock heals more, Oath of Light's bonus is bigger (all of it on ranks near your level, less on old ones), Light's Vigil costs less and Illumination gives 70% of the cost back.
+- **Prayer of Mending** now gets healing from Spiritual Guidance, and your crit counts about twice in it, as in raid logs. **Improved Power Word: Shield** raises only the shield's base, not the part from healing power. Litany of Light also pays for Holy Nova.
+- **Trinkets you click count as often as healers really use them**, about 57% of the times they could. Use yours every time it's ready and it's worth more than shown.
+- **Robes of Insight** makes every spell cheaper for its 12 seconds, not just the next one, so it's worth more.
+- **Lighter:** valuing an item is now a simple sum, so bag arrows fill in faster, and the addon keeps less item data in memory.
+
 ## 2.12.1
 
 - **Clearer item tooltips when a set bonus changes.** An item that completes or breaks a set bonus now shows its own value (Item), a line for each set bonus, and a Total. The verdict (Upgrade or Downgrade) and the bag arrow follow Total. The number was right before, but a lone "Breaks ..." line under "Over what you wear" looked like it should be taken off it again.

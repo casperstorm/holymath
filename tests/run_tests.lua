@@ -176,7 +176,7 @@ preHotfix(function()
   -- The sheet's rules miss the client where they differ:
   local f1 = E.ModelTooltipHeal("FLASH", 1, cst, ct, sheetSet)
   near("sheet's 16-level rule misses Flash r1 (229 vs 233.5)", math.abs(f1 - 233.5) > 3 and 1 or 0, 1)
-  local tdSet = E.copy(cset); tdSet.rules = E.copy(E.RULES); tdSet.rules.twinDiscOnShield = true
+  local tdSet = E.copy(cset); tdSet.rules = E.copy(E.RULES); tdSet.rules.twinDiscOnShield, tdSet.rules.impPWSOnBase = true, false
   local p6 = E.ModelTooltipHeal("PWS", 6, cst, ct, tdSet)
   near("Twin Disc on PW:Shield misses r6 (399.2 vs 398)", math.floor(p6) ~= 398 and 1 or 0, 1)
 
@@ -375,7 +375,7 @@ preHotfix(function()
   near("Holy talents: every known rank matches the client (" .. n .. " ranks)", off, 0)
   near("Spiritual Guidance gives 25% of spirit as healing (49 of 224)", st.healingFromSpirit, 49)
   -- Prayer of Mending: without the rule it is 7% off; with it, within 1% (both dumps)
-  local noRule = E.copy(set); noRule.rules = E.copy(E.RULES); noRule.rules.pomWithoutSpiritHealing = false
+  local noRule = E.copy(set); noRule.rules = E.copy(E.RULES); noRule.rules.pomTooltipWithoutSpiritHealing = false
   local wrong = E.ModelTooltipHeal("POM", 1, st, t, noRule)
   near("PoM without the rule misses 287 by > 5%", math.abs(wrong / 287 - 1) > 0.05 and 1 or 0, 1)
   near("PoM with the rule: Holy dump (287)", E.ModelTooltipHeal("POM", 1, st, t, set), 287, 0.01)
@@ -629,9 +629,31 @@ do
   near("the sheet's rule stays 1/60", E.Multipliers(inp).critPctPerInt, 1 / 60, 1e-12)
 end
 
+-- The Math tab as the addon loads it: with the raid value table behind its last section.
+local RV = assert(loadfile("Models/RaidValues.lua"))(nil, {})
+local function loadMath(file, class, model)
+  assert(loadfile(file))(nil, { Models = { [class] = model }, RaidValues = RV })
+end
+-- A state as Core.lua makes it: the spec's table and what a stat on gear is worth.
+local function withWorth(S, model)
+  S.raid = RV.For(model, S.input)
+  S.values = RV.Values(model, S.input, S.raid)
+  return S
+end
+-- Each spell's section on the page = the model's cast of that rank.
+local function sectionsMatch(model, X, ck)
+  local n, good = 0, 0
+  for _, sc in ipairs(ck.spells) do
+    local heal, cost, time = model.CastValue(sc.key, sc.rank, X.st, X.t, X.input.settings)
+    n = n + 1
+    if math.abs(sc.heal - heal) < 1e-6 and math.abs(sc.cost - cost) < 1e-9 and math.abs(sc.time - time) < 1e-9 then good = good + 1 end
+  end
+  return n > 0 and good == n and n == #X.spells, n
+end
+
 print("-- The Math tab adds up to what the window shows (level 50 dump: calibrated ranks)")
 do
-  assert(loadfile("Models/PriestMath.lua"))(nil, { Models = { PRIEST = E } })
+  loadMath("Models/PriestMath.lua", "PRIEST", E)
   local F = dofile("tests/fixture_client_holy50.lua")
   local t = E.Talents(F.talents)
   -- the 22:49 dump: 208 int, 4006 mana, regen 30.701 / 4.201 per second, no Meditation
@@ -643,35 +665,23 @@ do
   input.settings.fightLength = 120
   local set = input.settings
   local report = E.ApplyClientData(F.spells, st, t, set)
-  local w = E.Weights("renew", st, input)
-  local S = { st = st, t = t, input = input, weights = w, rotation = "renew",
+  local S = { st = st, t = t, input = input,
               info = { client = report, how = { critParts = { client = F.crit - 0.03, talent = 0.03, holySpec = 3,
                        perInt = E.CritPerInt(50), perIntFrom = "measured in game" } } } }
   S.spells = E.SpellTable(st, t, set)
+  withWorth(S, E)
   local rows, check = E.MathPage(S)
-  near("math: mana parts add up to the mana budget", check.fight.mana, E.ManaBudget(st, t, set), 1e-9)
-  near("math: the fight's lines add up to its healing", check.fight.eff, w.base.eff, 1e-9)
-  near("math: ... and to the HPS on the Settings tab", check.fight.ehps, w.base.ehps, 1e-9)
-  -- one section per spell the fight casts, each = its line in the fight
-  local function stepsMatch(X, ck)
-    local n, good, ohPWS = 0, 0, X.input.settings.overheal.PWS or 0
-    for _, sc in ipairs(ck.spells) do
-      local s2 = sc.step
-      n = n + 1
-      local want = s2.perCast * (1 - (s2.overheal or 0)) + s2.aegis * (1 - ohPWS)
-      if math.abs(sc.cost - s2.cost) < 1e-9 and math.abs(sc.heal - want) < 1e-9 then good = good + 1 end
-    end
-    -- one section per spell and rank: two blocks of one spell (a shield on the tank and one on
-    -- anyone) share it
-    local steps, seen = 0, {}
-    for _, s2 in ipairs(X.weights.base.steps) do
-      local id = tostring(s2.key) .. ":" .. tostring(s2.rank)
-      if s2.enabled and s2.casts > 0.01 and not seen[id] then seen[id] = true; steps = steps + 1 end
-    end
-    return n == steps and good == n, n
+  local okSpells, nSpells = sectionsMatch(E, S, check)
+  near("math: a section for each of your " .. nSpells .. " spells, its mana, heal and time = the model's cast", okSpells and 1 or 0, 1)
+  -- the last section: a stat's worth, the same numbers the tooltips use, its parts adding up
+  local byName = {}
+  for _, r in ipairs(rows) do if r[1] then byName[r[1]] = r end end
+  near("math: intellect's worth on the page = the state's", tonumber(byName.Intellect[3]), S.values.int, 0.0051)
+  near("math: ... spirit's too", tonumber(byName.Spirit[3]), S.values.spirit, 0.0051)
+  do
+    local a, m, mw, c, cw = byName.Intellect[2]:match("^([%d.]+) intellect: ([%d.]+) mana x ([%d.]+) %+ ([%d.]+)%% crit x ([%d.]+)$")
+    near("math: ... and its line adds up (" .. byName.Intellect[2] .. ")", a and m * mw + c * cw or -1, S.values.int, 0.01)
   end
-  local okSteps, nSteps = stepsMatch(S, check)
-  near("math: a section for each of the fight's " .. nSteps .. " spells, its mana and heal = its fight line", okSteps and 1 or 0, 1)
   local bad, ranks, note = 0, 0, false
   for _, sr in ipairs(S.spells) do
     for r = 1, sr.top do
@@ -679,14 +689,14 @@ do
       local heal, cost = E.CastValue(sr.key, r, st, t, set)
       ranks = ranks + 1
       if not (c.spell.key == sr.key and c.spell.rank == r) then bad = bad + 1
-      elseif not c.spell.step and (math.abs(c.spell.heal - heal) > 1e-9 or math.abs(c.spell.cost - cost) > 1e-9) then bad = bad + 1 end
+      elseif (math.abs(c.spell.heal - heal) > 1e-9 or math.abs(c.spell.cost - cost) > 1e-9) then bad = bad + 1 end
       for _, row in ipairs(rws) do
         if not (row.head or row.note) and not (row[1] and row[2] and row[3] and row[4]) then bad = bad + 1 end
         if row.note and row.note:find("tooltip shows this rank at full power") and sr.key == "RENEW" and r == 1 then note = true end
       end
     end
   end
-  near("math: every rank you pick gets its section; outside the fight = Your spells (" .. ranks .. " ranks)", bad, 0)
+  near("math: every rank you pick gets its section = Your spells (" .. ranks .. " ranks)", bad, 0)
   -- Your spells, the sheet's first section: each spell you know with its overheal (a
   -- setting for every rank); open ones list all their ranks, one the most efficient
   local all = {}
@@ -718,7 +728,7 @@ do
   near("math: ... folded up, no rank lines", folded, 0)
   near("math: Renew 1 says its tooltip leaves downranking out", note and 1 or 0, 1)
   local _, gone = E.MathPage(S, "SMITE", 1)
-  near("math: a spell you don't know: just the fight's spells", (gone.spell == gone.spells[1] and #gone.spells == nSteps) and 1 or 0, 1)
+  near("math: a spell you don't know: just the ones you do", (gone.spell == gone.spells[1] and #gone.spells == nSpells) and 1 or 0, 1)
 
   -- Your own values (typed over on the Math tab), the way Core.lua applies them
   local function withValues(ov)
@@ -726,14 +736,19 @@ do
     inp.settings.overrides = ov
     local t2 = E.Talents(inp.talents, nil, ov)
     local st2 = E.ApplyStatOverrides(st, ov)
-    local S2 = { st = st2, t = t2, input = inp, rotation = "renew", info = S.info, weights = E.Weights("renew", st2, inp) }
+    local S2 = { st = st2, t = t2, input = inp, info = S.info }
     S2.spells = E.SpellTable(st2, t2, inp.settings)
-    return S2
+    return withWorth(S2, E)
   end
   local function sig(X, key, rank)   -- everything a value can move
     local _, c = E.MathPage(X, key, rank)
-    local s = c.fight.ehps + c.spell.heal + c.spell.cost * 7 + c.spell.time * 13
-    for _, k in ipairs(E.WEIGHT_STATS) do s = s + (X.weights[k] or 0) * 3 end
+    -- (mana and regen: the action bars' casts until you're out of mana)
+    local s = c.spell.heal + c.spell.cost * 7 + c.spell.time * 13 + X.st.manaPool + (X.st.mp5 + X.st.combatRegen) * 3
+    for _, sr in ipairs(X.spells) do
+      local h, c2, tm = E.CastValue(sr.key, sr.top, X.st, X.t, X.input.settings)
+      s = s + h + 5 * c2 + 11 * tm
+    end
+    for _, k in ipairs(E.WEIGHT_STATS) do s = s + X.values[k] * 3 end
     return s, c
   end
   near("values: none = exactly as before", sig(withValues({}), "GH", 4), sig(S, "GH", 4), 0)
@@ -745,7 +760,8 @@ do
     local before = sig(S, pick[1], pick[2])
     for _, row in ipairs(rws) do
       local e = row.edit
-      if e and e.id then
+      -- (no Meditation here: none of the regen from spirit goes on while casting, so typing it moves nothing)
+      if e and e.id and e.id ~= "stat.oocRegen" then
         checked = checked + 1
         local v = e.raw * 1.2 + 0.01
         if e.unit == "pct" or e.unit == "pct0" then v = math.min(1, e.raw + 0.05) end
@@ -753,7 +769,7 @@ do
         local X = withValues({ [e.id] = v })
         local after, c = sig(X, pick[1], pick[2])
         if math.abs(after - before) > 1e-6 then moved = moved + 1 else print("   did not move: " .. e.id) end
-        if math.abs(c.fight.eff - X.weights.base.eff) < 1e-6 then stillAdds = stillAdds + 1 end
+        if sectionsMatch(E, X, c) or pick[2] ~= E.MaxRank(pick[1], st.level, set.known, set) then stillAdds = stillAdds + 1 end
         for _, r2 in ipairs((E.MathPage(X, pick[1], pick[2]))) do
           if r2.edit and r2.edit.id == e.id and r2[4] == "you" and math.abs(r2.edit.raw - v) < 1e-9
              and math.abs(r2.edit.orig - e.raw) < 1e-9 then shown = shown + 1; break end
@@ -763,7 +779,7 @@ do
   end
   near("values: " .. checked .. " editable cells, each moves the model", moved, checked)
   near("values: ... shows as yours, the old value kept", shown, checked)
-  near("values: ... and the fight still adds up", stillAdds, checked)
+  near("values: ... and the page still adds up", stillAdds, checked)
   -- every editable cell at both ends of what it accepts: nothing goes negative or breaks
   local ids, seen = {}, {}
   for _, pick in ipairs({ { "RENEW", 8 }, { "GH", 4 }, { "POM", 1 }, { "RENEW", 1 }, { "FLASH", 6 } }) do
@@ -781,15 +797,15 @@ do
     for _, v in ipairs({ lo, hi }) do
       tried = tried + 1
       local ok2, X2 = pcall(withValues, { [id] = v })
-      local good = ok2 and X2.weights and fine(X2.weights.base.ehps)
+      local good = ok2 and X2.values ~= nil
       if good then
-        for _, k in ipairs(E.WEIGHT_STATS) do if X2.weights[k] ~= X2.weights[k] then good = false end end
+        for _, k in ipairs(E.WEIGHT_STATS) do if not fine(X2.values[k]) then good = false end end
         for _, sr in ipairs(X2.spells) do
           local h, c, tm = E.CastValue(sr.key, sr.top, X2.st, X2.t, X2.input.settings)
           if not (fine(h) and c >= 1 and tm > 0) then good = false end
         end
         local _, ck = E.MathPage(X2)
-        if not (ck.fight and math.abs(ck.fight.eff - X2.weights.base.eff) < 1e-6 and ck.fight.worst < 1e-6) then good = false end
+        if not sectionsMatch(E, X2, ck) then good = false end
       end
       if good then sane = sane + 1 else print("   breaks at the end of its range: " .. id .. " = " .. tostring(v)) end
     end
@@ -805,17 +821,16 @@ do
   local share1 = withValues({ ["stat.castingShare"] = 1 })
   near("values: regen while casting typed: spirit's regen while casting follows",
        E.StatDelta(share1.input, "spirit").combatRegen, E.StatDelta(share1.input, "spirit").oocRegen, 1e-12)
-  near("values: ... and spirit is worth more with all of it", share1.weights.spirit > share0.weights.spirit and 1 or 0, 1)
+  near("values: ... and spirit is worth more with all of it", share1.values.spirit > share0.values.spirit and 1 or 0, 1)
 
   -- item tooltips (E.Compare) and stat values follow a value
   local X = withValues({ ["stat.critMulti"] = 2 })
-  near("values: crit x2 raises the HPS", X.weights.base.ehps > S.weights.base.ehps and 1 or 0, 1)
-  near("values: ... and the worth of crit", X.weights.crit > S.weights.crit and 1 or 0, 1)
+  near("values: crit x2 raises what a spell heals", E.CastValue("GH", 4, X.st, X.t, X.input.settings) > E.CastValue("GH", 4, st, t, set) and 1 or 0, 1)
   local diff = { crit = 1 }
-  near("values: ... and an item with crit (tooltips)",
+  near("values: ... and an item with crit in the old fight model",
        E.Compare("renew", X.st, X.input, diff) > E.Compare("renew", st, input, diff) and 1 or 0, 1)
   X = withValues({ ["stat.critPerInt"] = 0.05 })
-  near("values: intellect to crit moves intellect's worth", X.weights.int > S.weights.int and 1 or 0, 1)
+  near("values: intellect to crit moves intellect's worth", X.values.int > S.values.int and 1 or 0, 1)
   -- regen while casting follows regen from spirit, unless its share is yours too
   local share = st.oocRegen > 0 and st.combatRegen / st.oocRegen or 0
   local R = E.ApplyStatOverrides({ oocRegen = 100, combatRegen = 50 }, { ["stat.oocRegen"] = 200 })
@@ -827,8 +842,8 @@ do
   local bad = { ["stat.crit"] = 7, ["stat.healing"] = "lots", ["spell.RENEW.8.cost"] = 0, ["talent.x y"] = 1,
                 ["stat.nope"] = 1, ["spell.RENEW.8.zap"] = 1, [3] = 1 }
   near("values: bad saved values are ignored", sig(withValues(bad), "RENEW", 8), sig(S, "RENEW", 8), 0)
-  local Y = withValues({ ["stat.healingFromSpirit"] = 99999 })
-  near("values: Prayer of Mending's healing power can't go below 0", E.HealingFor("POM", Y.st), 0, 0)
+  near("values: Prayer of Mending's tooltip: its healing power can't go below 0", E.TipHealing("POM", { healing = 100, healingFromSpirit = 99999 }), 0, 0)
+  near("values: healing power from spirit isn't typed over (your healing power is)", E.OverrideOK("stat.healingFromSpirit", 50) and 0 or 1, 1)
   -- what you type is read the way it is shown
   local reads = { { "pct", "18.8%", 0.188 }, { "pct", "18.8", 0.188 }, { "bonus", "+15%", 1.15 }, { "mult", "x2", 2 },
                   { "sec", "2.5 s", 2.5 }, { "int", "1,234", 1234 }, { "regen", "132.5 per 5 s", 132.5 },
@@ -848,8 +863,7 @@ do
   local units = 0
   for _ in pairs(E.MATH_UNITS) do units = units + 1 end
   near("values: the edit box text reads back as the same number", ok, units)
-  -- every playstyle, and a Discipline priest (Divine Aegis, Renewed Hope, Penance,
-  -- Inner Focus): each fight line's printed terms add up to its value
+  -- a Discipline priest (Divine Aegis, Renewed Hope, Penance, Inner Focus), and with crits for x2
   local disc = E.copy(E.DEFAULTS)
   disc.settings.rules = E.RULES
   disc.settings.fightLength = 120
@@ -857,39 +871,17 @@ do
   local dst = E.Derive(disc)
   local dt = E.Talents(disc.talents)
   E.SPELLS = E.copy(E.GAME_SPELLS)
-  for _, case in ipairs({ { "level 50", S }, { "Discipline 60", { st = dst, t = dt, input = disc, info = { client = {}, how = {} } } } }) do
-    local CS = case[2]
-    for key, rot in pairs(E.ROTATIONS) do
-      if not rot.sheetOnly and (not rot.requires or (CS.t[rot.requires] or 0) > 0) then
-        CS.rotation, CS.weights = key, E.Weights(key, CS.st, CS.input)
-        CS.spells = E.SpellTable(CS.st, CS.t, CS.input.settings)
-        if CS.weights then
-          local _, ck = E.MathPage(CS)
-          near("math, " .. case[1] .. ", " .. rot.name .. ": lines add up", ck.fight.eff, CS.weights.base.eff, 1e-9)
-          near("math, " .. case[1] .. ", " .. rot.name .. ": each line's terms = its value", ck.fight.worst, 0, 1e-6)
-          near("math, " .. case[1] .. ", " .. rot.name .. ": each spell's section = its fight line", stepsMatch(CS, ck) and 1 or 0, 1)
-        end
-      end
-    end
-  end
-  -- the Discipline priest with crits for x2 (typed over): every playstyle still adds up
   local ov = { ["stat.critMulti"] = 2, ["talent.daMulti"] = 0.5 }
   local dinp = E.copy(disc)
   dinp.settings.overrides = ov
-  local DS = { st = E.ApplyStatOverrides(dst, ov), t = E.Talents(dinp.talents, dinp.settings.rules, ov), input = dinp,
-               info = { client = {}, how = {} } }
-  for key, rot in pairs(E.ROTATIONS) do
-    if not rot.sheetOnly and (not rot.requires or (DS.t[rot.requires] or 0) > 0) then
-      DS.rotation, DS.weights = key, E.Weights(key, DS.st, DS.input)
-      DS.spells = E.SpellTable(DS.st, DS.t, DS.input.settings)
-      if DS.weights then
-        local _, ck = E.MathPage(DS)
-        local plain = E.Weights(key, dst, disc)
-        near("values, Discipline 60, crit x2, " .. rot.name .. ": adds up, terms = values, sections = fight lines",
-             (math.abs(ck.fight.eff - DS.weights.base.eff) < 1e-6 and ck.fight.worst < 1e-6 and stepsMatch(DS, ck)) and 1 or 0, 1)
-        near("values, Discipline 60, crit x2, " .. rot.name .. ": heals more", DS.weights.base.ehps > plain.base.ehps and 1 or 0, 1)
-      end
-    end
+  local info = { client = {}, how = {} }
+  local DS = { st = dst, t = dt, input = disc, info = info }
+  local DX = { st = E.ApplyStatOverrides(dst, ov), t = E.Talents(dinp.talents, dinp.settings.rules, ov), input = dinp, info = info }
+  for _, case in ipairs({ { "Discipline 60", DS }, { "Discipline 60, crit x2", DX } }) do
+    local X = withWorth(case[2], E)
+    X.spells = E.SpellTable(X.st, X.t, X.input.settings)
+    local _, ck = E.MathPage(X)
+    near("math, " .. case[1] .. ": each spell's section = the model's cast", sectionsMatch(E, X, ck) and 1 or 0, 1)
   end
   E.SPELLS = E.copy(E.GAME_SPELLS)
 end
@@ -977,7 +969,7 @@ do
   old.overheal.PWS = 0; E.MigrateSettings(old)
   near("... and a 0 you set after 16 Dec stays", old.overheal.PWS, 0)
   local d3 = { potions = {}, shieldWasteV2 = true, pomHits = 4, overheal = { PWS = 0 } }; E.MigrateSettings(d3)
-  near("16 Dec: the old default 4 PoM bounces becomes 3", d3.pomHits, 3)
+  near("16 Dec: the old default 4 PoM bounces becomes 3, then the logs' 3.74", d3.pomHits, 3.74)
   near("16 Dec: the old default 0 shield waste becomes 15%", d3.overheal.PWS, 0.15)
   local d4 = { potions = {}, shieldWasteV2 = true, pomHits = 5, overheal = { PWS = 0.3 } }; E.MigrateSettings(d4)
   near("... bounces you set yourself stay", d4.pomHits, 5)
@@ -985,30 +977,28 @@ do
   local mine = { potions = {}, overheal = { PWS = 0.2 } }; E.MigrateSettings(mine)
   near("... a waste you set yourself stays", mine.overheal.PWS, 0.2)
   near("... and new settings start at 15% (16 Dec 2026)", E.DEFAULTS.settings.overheal.PWS, 0.15)
-  near("new settings start at 3 PoM bounces (16 Dec 2026)", E.DEFAULTS.settings.pomHits, 3)
+  local function ok(label, cond) near(label, cond and 1 or 0, 1) end
+  -- 25 Dec 2026: the settings start at what raid logs show; a saved one still at its old start follows
+  local d5 = { potions = {}, shieldWasteV2 = true, defaultsV3 = true, raidOverhealV4 = true, pomHits = 3, groupHits = 5,
+               litanyAlternation = 0.5, overheal = E.copy(E.OLD_DEFAULTS.overheal) }
+  d5.overheal.GH = 0.33
+  ok("saved old starts are brought up to date once", E.MigrateSettings(d5) == true and E.MigrateSettings(d5) == false)
+  near("... bounces", d5.pomHits, 3.74)
+  near("... Litany of Light's share", d5.litanyAlternation, 0.62)
+  near("... overheal", d5.overheal.RENEW, E.RAID_OVERHEAL.RENEW)
+  near("... not the overheal you set yourself", d5.overheal.GH, 0.33)
+  ok("... a full party for group heals: each spell's own number", d5.groupHits == nil and d5.pohHits == nil and d5.novaHits == nil)
+  local d6 = { potions = {}, shieldWasteV2 = true, defaultsV3 = true, raidOverhealV4 = true, pomHits = 2, groupHits = 3,
+               pohHits = 4.77, novaHits = 2.94, litanyAlternation = 0.4 }
+  E.MigrateSettings(d6)
+  ok("... what you set stays, group heals' for both spells", d6.pomHits == 2 and d6.litanyAlternation == 0.4 and d6.groupHits == nil
+    and d6.pohHits == 3 and d6.novaHits == 3)
+  local P5 = assert(loadfile("Models/Paladin.lua"))(nil, {})
+  local p5 = { potions = {}, oathShare = 0.8, vigilHits = 4, overheal = { FLASH = 0.15, HL = 0.5, SHOCK = 0.15, VIGIL = 0.25 } }
+  P5.MigrateSettings(p5)
+  ok("... a paladin's the same", p5.oathShare == 0.38 and p5.vigilHits == 4 and p5.overheal.FLASH == 0.22 and p5.overheal.HL == 0.5
+    and p5.overheal.VIGIL == 0.38)
 
-  -- the Math tab with potions: each spell's section = its fight line (healing power included)
-  assert(loadfile("Models/PriestMath.lua"))(nil, { Models = { PRIEST = E } })
-  local pinp = E.copy(inp); pinp.settings = with({ { key = "majorMenders", n = 1 }, { key = "majorMana", n = ALL } })
-  pinp.settings.known = nil
-  local PS = { st = st, t = t, input = pinp, rotation = "renew" }
-  PS.weights = E.Weights("renew", st, pinp)
-  PS.spells = E.SpellTable(st, t, pinp.settings)
-  local rows, ck = E.MathPage(PS)
-  local good, n = 0, 0
-  for _, sc in ipairs(ck.spells) do
-    local s2 = sc.step
-    n = n + 1
-    local want = s2.perCast * (1 - (s2.overheal or 0)) + s2.aegis * (1 - (pinp.settings.overheal.PWS or 0))
-    if math.abs(sc.heal - want) < 1e-9 then good = good + 1 end
-  end
-  near("math with a Mender's Potion: each spell's section = its fight line", (n > 0 and good == n) and 1 or 0, 1)
-  near("... and the fight adds up", (math.abs(ck.fight.eff - PS.weights.base.eff) < 1e-6 and ck.fight.worst < 1e-6) and 1 or 0, 1)
-  local text = {}
-  for _, r in ipairs(rows) do text[#text + 1] = (r[1] or r.note or r.head or "") .. " | " .. (r[2] or "") end
-  text = table.concat(text, "\n")
-  near("math shows each potion: Major Mana x2, Mender's healing",
-       (text:find("Major Mana Potion | 2 x 1800") and text:find("Major Mender's Potion | %+88 healing for 30 s x 1, over 300 s")) and 1 or 0, 1)
 end
 
 print("-- Playstyles as blocks: built-ins as blocks, your own, edits, the export line")
@@ -1134,25 +1124,6 @@ do
   ok(string.format("Renew on the tank: Inspiration unchanged (%.3f = %.3f); Flash Heal on the tank: up more (%.3f)", ua, ub, uc),
      math.abs(ua - ub) < 1e-12 and uc > ua + 0.05)
 
-  -- the Math tab with blocks: the same spell twice, a filler other than Renew
-  assert(loadfile("Models/PriestMath.lua"))(nil, { Models = { PRIEST = E } })
-  E.SetPlaystyles({ m = E.PlaystyleImport("HM1:Math;POM,b,cd,t;GH,b,2pm,t;GH,2,6pm;LESSER,2,6pm,t;FLASH,b,fill") }, nil)
-  local MS = { st = pst, t = pt, input = inp, rotation = "m" }
-  MS.weights = E.Weights("m", pst, inp)
-  MS.spells = E.SpellTable(pst, pt, inp.settings)
-  local _, ck = E.MathPage(MS)
-  local good, cnt, ohPWS = 0, 0, inp.settings.overheal.PWS or 0
-  for _, sc in ipairs(ck.spells) do
-    cnt = cnt + 1
-    local s2 = sc.step
-    local want = s2.perCast * (1 - (s2.overheal or 0)) + s2.aegis * (1 - ohPWS)
-    if math.abs(sc.cost - s2.cost) < 1e-9 and math.abs(sc.heal - want) < 1e-9 then good = good + 1 end
-  end
-  local cast = 0
-  for _, s2 in ipairs(MS.weights.base.steps) do if s2.enabled and s2.casts > 0.01 then cast = cast + 1 end end
-  ok("Math tab, blocks with Greater Heal twice and a Flash Heal filler: lines add up",
-     math.abs(ck.fight.eff - MS.weights.base.eff) < 1e-6 and ck.fight.worst < 1e-6)
-  ok("... each spell's section = its fight line (" .. good .. " of " .. cnt .. ", " .. cast .. " cast)", cnt == cast and good == cnt and cnt == 5)
   E.SetPlaystyles({ my1 = insp }, nil)
 
   -- Renewed Hope only on blocks on the tank
@@ -1226,19 +1197,18 @@ do
   local r5, r3 = E.Rotation("pohFill", gst, gt, five), E.Rotation("pohFill", gst, gt, three)
   near("Prayer of Healing filler heals less with 3 people", r3.ehps < r5.ehps and 1 or 0, 1)
   near("Inner Focus's free Prayers of Healing reach 3 too", r3.innerFocus.perCast / r5.innerFocus.perCast, 3 / 5)
-  assert(loadfile("Models/PriestMath.lua"))(nil, { Models = { PRIEST = E } })
-  local in3 = E.copy(inp); in3.settings.groupHits = 3
-  local GS = { st = gst, t = gt, input = in3, rotation = "pohFill" }
-  GS.weights = E.Weights("pohFill", gst, in3)
+  loadMath("Models/PriestMath.lua", "PRIEST", E)
+  local in3 = E.copy(inp); in3.settings.pohHits, in3.settings.novaHits = 3, 2.94
+  local GS = withWorth({ st = gst, t = gt, input = in3 }, E)
   GS.spells = E.SpellTable(gst, gt, in3.settings)
   local rows, ck = E.MathPage(GS)
-  near("Math tab with 3 people: the fight adds up", (math.abs(ck.fight.eff - GS.weights.base.eff) < 1e-6 and ck.fight.worst < 1e-6) and 1 or 0, 1)
+  near("Math tab with 3 people: each spell's section = the model's cast", sectionsMatch(E, GS, ck) and 1 or 0, 1)
   local editable = false
   for _, r in ipairs(rows) do
-    if r[1] == "Targets" and r.edit and r.edit.setting and r.edit.setting[1] == "groupHits" and r.edit.raw == 3 then editable = true end
+    if r[1] == "Targets" and r.edit and r.edit.setting and r.edit.setting[1] == "pohHits" and r.edit.raw == 3 then editable = true end
   end
   near("... Prayer of Healing's targets are your setting there, typed over like any setting", editable and 1 or 0, 1)
-  near("the setting takes 1 to 5 people", (E.MathSettingValue({ "groupHits" }, 3) == 3 and not E.MathSettingValue({ "groupHits" }, 6)) and 1 or 0, 1)
+  near("the setting takes 1 to 5 people", (E.MathSettingValue({ "pohHits" }, 3.5) == 3.5 and not E.MathSettingValue({ "pohHits" }, 6)) and 1 or 0, 1)
 end
 
 print("-- Discipline: Soul Warding, Weakened Soul and Renewed Hope, Divine Aegis")
@@ -1351,25 +1321,14 @@ do
   ok("best mix: at most a shield per Weakened Soul (" .. string.format("%.1f", shields) .. ")", shields <= set.fightLength / 15 + 1e-6)
 
   -- the Math tab still adds up with all of it
-  assert(loadfile("Models/PriestMath.lua"))(nil, { Models = { PRIEST = E } })
+  loadMath("Models/PriestMath.lua", "PRIEST", E)
   local din = E.copy(inp)
   for k, v in pairs({ renewedHope = 5, soulWarding = 1, divineAegis = 3, penance = 1 }) do din.talents[k] = v end
   local dt2 = E.Talents(din.talents)
-  for _, key in ipairs({ "rhTank", "pwsTank" }) do
-    local MS = { st = dst, t = dt2, input = din, rotation = key }
-    MS.weights = E.Weights(key, dst, din)
-    MS.spells = E.SpellTable(dst, dt2, din.settings)
-    local _, ck = E.MathPage(MS)
-    local good, n = 0, 0
-    for _, sc in ipairs(ck.spells) do
-      n = n + 1
-      local s2 = sc.step
-      local want = s2.perCast * (1 - (s2.overheal or 0)) + s2.aegis * (1 - (din.settings.overheal.PWS or 0))
-      if math.abs(sc.heal - want) < 1e-6 then good = good + 1 end
-    end
-    ok("Math tab, " .. key .. " with Discipline: each spell's section = its fight line", n > 0 and good == n)
-    ok("... and the fight adds up", math.abs(ck.fight.eff - MS.weights.base.eff) < 1e-6 and ck.fight.worst < 1e-6)
-  end
+  local MS = withWorth({ st = dst, t = dt2, input = din }, E)
+  MS.spells = E.SpellTable(dst, dt2, din.settings)
+  local _, ck = E.MathPage(MS)
+  ok("Math tab with Discipline: each spell's section = the model's cast", (sectionsMatch(E, MS, ck)))
 
   -- stat weights don't move with more passes (each run settles the same way)
   local wline = "HM1:WDisc,rh;PENANCE,b,cd,t;PWS,1,cd,t;GH,b,4pm,t;FLASH,b,fill,t"
@@ -1494,19 +1453,31 @@ do
   near("Penance use: 0.75", E.CooldownUse("PENANCE", { penanceUse = 0.75 }), 0.75)
   near("other spells: every cooldown", E.CooldownUse("POM", { penanceUse = 0.75 }), 1)
 
-  -- Overheal by raid size, and saved old defaults moving to a 20-man's
-  ok("raid sizes 5, 10, 20, 40 each have every spell's overheal", (function()
-    for _, n in ipairs(E.RAID_SIZES) do
-      for k in pairs(E.DEFAULTS.settings.overheal) do if type(E.RAID_OVERHEAL[n][k]) ~= "number" then return false end end
-    end
+  -- One default overheal per spell, and saved old defaults moving to it
+  ok("every spell has a default overheal", (function()
+    for k in pairs(E.DEFAULTS.settings.overheal) do if type(E.RAID_OVERHEAL[k]) ~= "number" then return false end end
     return true end)())
   local old = { overheal = E.copy(E.DEFAULTS.settings.overheal), defaultsV3 = true, shieldWasteV2 = true, potions = {} }
   E.MigrateSettings(old)
-  near("saved old overheal -> a 20-man's (shields)", old.overheal.PWS, E.RAID_OVERHEAL[20].PWS)
+  near("saved old overheal -> the default (shields)", old.overheal.PWS, E.RAID_OVERHEAL.PWS)
   local mine = { overheal = E.copy(E.DEFAULTS.settings.overheal), defaultsV3 = true, shieldWasteV2 = true, potions = {} }
   mine.overheal.RENEW = 0.4
   E.MigrateSettings(mine)
   near("overheal you set yourself stays", mine.overheal.RENEW + mine.overheal.PWS, 0.4 + E.DEFAULTS.settings.overheal.PWS)
+  -- the Raid size setting is gone: what a size filled in goes to the default, your own numbers stay
+  for _, n in ipairs({ 5, 10, 40 }) do
+    local was = { raidSize = n, overheal = E.copy(E.OLD_RAID_OVERHEAL[n]), raidOverhealV4 = true, defaultsV3 = true, shieldWasteV2 = true, potions = {} }
+    was.overheal.GH = 0.5
+    ok("saved raid size " .. n .. " is brought up to date once", E.MigrateSettings(was) == true and was.raidSize == nil and E.MigrateSettings(was) == false)
+    local same = was.overheal.GH == 0.5
+    for k, v in pairs(E.RAID_OVERHEAL) do if k ~= "GH" and was.overheal[k] ~= v then same = false end end
+    ok("... its overheal is the default now, the one typed stays", same)
+  end
+  for _, n in ipairs({ 20, 25, "x", true }) do
+    local was = { raidSize = n, overheal = { RENEW = 0.45 }, raidOverhealV4 = true, defaultsV3 = true, shieldWasteV2 = true, potions = {} }
+    E.MigrateSettings(was)
+    ok("saved raid size " .. tostring(n) .. ": gone, the overheal as it was", was.raidSize == nil and was.overheal.RENEW == 0.45)
+  end
 end
 
 -- Steadier stat values (Fable's review of the swings, 19 Dec 2026), on a Discipline priest like the
@@ -1521,7 +1492,7 @@ do
     settings = { fightLength = 180, pullEvery = 600, includeInspiration = true, manaTidesInGroup = 1, pomHits = 3,
       defaultsV3 = true, imperfectPlay = 0.8, groupHits = 5, tankRawDTPS = 1200, tankArmor = 6000,
       inspirationIntoTank = 0.8, shieldWasteV2 = true, innervate = false, litanyAlternation = 0.5,
-      potions = { { key = "majorMana", n = E.POTION_ALL } }, overheal = E.copy(E.RAID_OVERHEAL[20]),
+      potions = { { key = "majorMana", n = E.POTION_ALL } }, overheal = E.copy(E.RAID_OVERHEAL),
       activeShare = 0.75, blessingOfWisdom = true, manaSpring = true, penanceUse = 0.75, statMix = true,
       known = { HEAL = 4, PENANCE = 4, POH = 4, GH = 4, RENEW = 9, FLASH = 7, LESSER = 3, PWS = 10 } } }
   local st = { manaPool = 5892, haste = 0, spelldamage = 256, int = 315, level = 60, spirit = 312, critMulti = 1.5,
@@ -1577,7 +1548,7 @@ do
   local base = { fightLength = 180, pullEvery = 600, includeInspiration = true, manaTidesInGroup = 1, pomHits = 3,
       defaultsV3 = true, imperfectPlay = 0.8, groupHits = 5, tankRawDTPS = 1200, tankArmor = 6000,
       inspirationIntoTank = 0.8, shieldWasteV2 = true, innervate = false, litanyAlternation = 0.5,
-      potions = { { key = "majorMana", n = E.POTION_ALL } }, overheal = E.copy(E.RAID_OVERHEAL[20]),
+      potions = { { key = "majorMana", n = E.POTION_ALL } }, overheal = E.copy(E.RAID_OVERHEAL),
       activeShare = 0.75, blessingOfWisdom = true, manaSpring = true, penanceUse = 0.75, statMix = true,
       smoothCounts = true, hasteWorth = 0.6, adaptive = true,
       known = { HEAL = 4, PENANCE = 4, POH = 4, GH = 4, RENEW = 9, FLASH = 7, LESSER = 3, PWS = 10 } }
@@ -1738,6 +1709,11 @@ do
     if math.abs(best - r.hps) > 1e-6 then bad[#bad + 1] = string.format("the better weapon way (%.1f) isn't the list's HPS (%.1f)", best, r.hps) end
     ok(label .. string.format(": %.0f HPS, all wearable (%s)", r.hps, table.concat(bad, "; ")), #bad == 0 and r.hps > r.now)
   end
+  -- the old search values an effect at the casts of its last run, and Robes of Insight (mana off every cast
+  -- for 12 s) changes how much you cast: with it the search doesn't settle to the last number. Nothing on
+  -- screen uses the search, so its bookkeeping is checked with the robe's effect left out
+  local robes, robesFx
+  for _, it in ipairs(D.items) do if it.name == "Robes of Insight" then robes, robesFx = it, it.fx; it.fx = nil end end
   local r60 = solve(60, "H", false)
   check("level 60, Horde", r60, 60, "H", false)
   ok(string.format("level 60, Horde, 17/32: at least as good as the long search found (868 HPS): %.1f", r60.hps), r60.hps >= 868.0 - 0.05)
@@ -1916,12 +1892,21 @@ do
   near("Second Wind: 630 mana, its 15-min cooldown ready every other pull (a pull every 10 min)", add.mp5, 630 * 0.5 / 120 * 5, 1e-6)
   add = GS.Effects(named("Burst of Knowledge"), ctx)
   near("Burst of Knowledge: 150 mana off each cast for 10 s", add.mp5, 150 * 0.6 * 10 / 120 * 5)
+  robes.fx = robesFx
   add = GS.Effects(named("Robes of Insight"), ctx)
-  near("Robes of Insight: 200 mana off the next spell only", add.mp5, 200 * 1 / 120 * 5)
+  near("Robes of Insight: 200 mana off each cast for 12 s (raid logs)", add.mp5, 200 * 0.6 * 12 / 120 * 5)
+  robes.fx = nil
   add = GS.Effects(named("Darkmoon Card: Blue Dragon"), ctx)
   -- up 1 - e^(-r min(t, 15)) at time t, from no buff at the pull, averaged over 120 s
   local function ramp(r, d, fl) local x = math.exp(-r * d); return 1 - ((1 - x) / r + (fl - d) * x) / fl end
   near("Blue Dragon: 3% a cast, 150 spirit for 15 s, from no buff at the pull", add.spirit, 150 * ramp(0.03 * 0.6, 15, 120))
+  -- in raids: how often it is used and how long it is up come from the logs (Models/RaidValues.lua RV.USES);
+  -- an item without a row there gets the average share of the uses there was time for
+  local seen = { fl = 120, cps = 0.6, casts = { GH = 4 }, oh = 0.25, uses = { [1302205] = { 0.7, 0.05 }, [24865] = { 0.8, 0 }, [1249119] = { 0, 0.4 } }, useRate = 0.5 }
+  near("raid logs: Mindtap Talisman's mana while it was up", GS.Effects(named("Mindtap Talisman"), seen).mp5, 625 * 0.05)
+  near("... Sanctified Orb: its mana, 0.8 uses", GS.Effects(named("Sanctified Orb"), seen).mp5, 340 * 0.8 / 120 * 5)
+  near("... a proc's share", GS.Effects(named("Dormant Heart of the Mountain"), seen).healing, 40 * 0.4)
+  near("... one not seen: half of the uses there was time for", GS.Effects(named("Serenity Field"), seen).spirit, 72 * 15 / 120 * 0.5)
   add = GS.Effects(named("Dormant Heart of the Mountain"), ctx)
   -- Greater Heal 4 times in the fight at random times (a playstyle says how many, not when):
   -- up 1 - e^(-r min(t, 15)) at time t, as a proc on every cast at that rate (tools/sim agrees)
@@ -2491,23 +2476,22 @@ do
   local gt = P.Talents(gin.talents)
   local gset = gin.settings
   local fol = P.Spell("FLASH", 6, pst, gt, gset)
-  -- Flash of Light rank 6 at 60: 303 + 2.6 x 2 = 308.2 (game data), Oath +115 (1.91667 x 60), Healing Light x1.12
+  -- Flash of Light rank 6 at 60: 303 + 2.6 x 2 = 308.2 (game data), Oath +350 (5.83334 x 60), Healing Light x1.12
   near("paladin Flash of Light r6 on someone else", fol.healOff, (308.2 + 0.429 * 623.17) * 1.12, 1e-6)
-  -- Oath of Light (the sheet's rule): 115 x the rank's coefficient, not raised by Healing Light
-  near("paladin Flash of Light r6 on the Oath's target", fol.healOn, (308.2 + 0.429 * 623.17) * 1.12 + 1.916667 * 60 * 0.429, 1e-3)
+  -- Oath of Light since the patch of 16 Dec 2026: all of it on a rank near your level, raised by Healing Light
+  near("paladin Flash of Light r6 on the Oath's target", fol.healOn, (308.2 + 350 + 0.429 * 623.17) * 1.12, 1e-3)
   near("paladin Holy Power 5/5: a crit heals 175% (seen in game: 1287 against about 722)", P.CritMultiplier(pst, gt), 1.75, 1e-9)
   near("paladin Holy Power as wowsims has it: 225%", P.CritMultiplier(pst, gt, { holyPower = "wholeCrit" }), 2.25, 1e-9)
   near("paladin Holy Power under the sheet: 175%", P.CritMultiplier(pst, pt, P.SHEET_RULES), 1.75, 1e-9)
   local vig = P.Spell("VIGIL", 3, pst, gt, gset)
   -- Illumination on Light's Vigil (the talent's text; confirmed in game): once when any of its 5 heals crits
   near("paladin Light's Vigil: Illumination's mana back", vig.cost,
-    1340 - (1 - (1 - pst.crit) ^ 5) * gt.illumination * gt.illuminationRefund * 1340, 1e-6)
+    1070 - (1 - (1 - pst.crit) ^ 5) * gt.illumination * 0.7 * 1340, 1e-6)   -- 70% of its cost before the patch (raid logs)
   -- Oath of Light lasts an hour (the game's tooltip): a 300 s fight pays 300/3600 of one cast
   near("paladin Oath of Light: a 300 s fight's share of one cast", P.OathCasts(300, gt, gset), 300 / 3600, 1e-9)
   local hl1 = P.Spell("HL", 1, pst, gt, gset)
-  near("paladin Holy Light r1: Oath of Light x its coefficient (the sheet; not yet checked in game)", hl1.parts.oath, 6.66667 * 60 * hl1.coeff, 1e-2)
-  local fl = P.copy(gset); fl.rules = P.copy(P.RULES); fl.rules.oath = "flat"
-  near("paladin Holy Light r1, wowsims' rule: the full bonus", P.Spell("HL", 1, pst, gt, fl).parts.oath, 400, 1e-2)
+  near("paladin Holy Light r1: too far under your level for Oath of Light", hl1.parts.oath, 0, 1e-9)
+  near("paladin Holy Light r6 (learned at 38): (38 + 32 - 60) / 20 = half of the 600", P.Spell("HL", 6, pst, gt, gset).parts.oath, 300, 1e-2)
   -- downranking as for every class: Flash of Light r4 (max level 47) at 60 is 1 level past 59: 95%
   near("paladin Flash of Light r4 downranked at 60", P.Spell("FLASH", 4, pst, gt, gset).parts.power, 0.95, 1e-9)
   -- the fight: every playstyle works out; Holy Light on Infusion procs uses no more procs than there are
@@ -2546,20 +2530,71 @@ do
   local lst = P.Derive(low); lst.level = 12
   local lb = P.BuildPlaystyle(use, lst, low)
   ok("paladin level 12: Holy Light filler (" .. (lb and P.BuildName(lb.def) or "none") .. ")", lb and lb.def.steps[#lb.def.steps].spell == "HL")
-  -- the Math tab adds up to the fight
-  local S = { st = pst, t = gt, input = gin, info = { how = {}, client = {} } }
-  S.weights = P.Weights("infusion", pst, gin)
+  -- the Math tab: each spell's section = the model's cast
+  local S = withWorth({ st = pst, t = gt, input = gin, info = { how = {}, client = {} } }, P)
   S.spells = P.SpellTable(pst, gt, gset)
-  assert(loadfile("Models/PaladinMath.lua"))(nil, { Models = { PALADIN = P } })
+  loadMath("Models/PaladinMath.lua", "PALADIN", P)
   local _, chk = P.MathPage(S)
-  ok(string.format("paladin Math tab: the fight's lines add up (%.1f vs %.1f EHPS, worst line off by %.3f)",
-    chk.fight and chk.fight.ehps or -1, S.weights.base.ehps, chk.fight and chk.fight.worst or -1),
-    chk.fight and math.abs(chk.fight.ehps - S.weights.base.ehps) < 0.01 and chk.fight.worst < 0.01)
+  ok("paladin Math tab: each spell's section = the model's cast", (sectionsMatch(P, S, chk)))
   -- the Consumables tab's numbers for a paladin
   local C = dofile("Models/ConsumableData.lua")
   local CR = dofile("Models/ConsumableRank.lua")
   local cr = CR.Rank({ E = P, D = C, S = { st = pst, input = gin, rotation = "flashFill" } })
   ok("paladin Consumables: every row ranked", cr and #cr.rows >= 6)
+end
+
+print("-- What gear is worth: the raid logs' table, per spec")
+do
+  local function ok(label, cond) near(label, cond and 1 or 0, 1) end
+  E.SPELLS = E.copy(E.GAME_SPELLS)
+  local P = dofile("Models/Paladin.lua")
+  -- the spec, by where the points are (the game gives every talent by name)
+  local function names(list) local t = {}; for n, r in pairs(list) do t[n] = { rank = r } end; return t end
+  local inp = E.copy(E.DEFAULTS); inp.settings.rules = E.RULES; inp.level = 60
+  ok("20 in Discipline, 31 in Holy: Holy Priest", RV.For(E, inp, names({ ["Twin Disciplines"] = 5, ["Meditation"] = 3, ["Mental Agility"] = 5,
+    ["Mental Strength"] = 5, ["Improved Power Word: Shield"] = 2, ["Holy Specialization"] = 5, ["Divine Fury"] = 5, ["Improved Renew"] = 3,
+    ["Inspiration"] = 3, ["Improved Healing"] = 3, ["Spiritual Guidance"] = 5, ["Spiritual Healing"] = 5, ["Prayer of Mending"] = 2 })) == RV.TABLE.HOLY)
+  ok("31 in Discipline, 20 in Holy: Discipline Priest", RV.For(E, inp, names({ ["Twin Disciplines"] = 5, ["Meditation"] = 3, ["Mental Agility"] = 5,
+    ["Mental Strength"] = 5, ["Penance"] = 1, ["Divine Aegis"] = 3, ["Renewed Hope"] = 5, ["Soul Warding"] = 1, ["Improved Power Word: Shield"] = 3,
+    ["Holy Specialization"] = 5, ["Divine Fury"] = 5, ["Improved Renew"] = 3, ["Improved Healing"] = 3, ["Spiritual Guidance"] = 4 })) == RV.TABLE.DISC)
+  ok("no talents: Holy Priest", RV.For(E, inp, names({ ["Shadow Focus"] = 5 })) == RV.TABLE.HOLY)
+  ok("a paladin: Holy Paladin", RV.For(P, P.DEFAULTS, {}) == RV.TABLE.PALADIN)
+  -- without the names: the talents the model knows
+  local disc = E.copy(inp)
+  for k in pairs(disc.talents) do disc.talents[k] = 0 end
+  disc.talents.penance, disc.talents.meditation = 1, 3
+  ok("... and without the game's list, from the talents the model knows", RV.For(E, disc) == RV.TABLE.DISC)
+
+  for _, c in ipairs({ { "Holy", E, RV.TABLE.HOLY }, { "Discipline", E, RV.TABLE.DISC }, { "Paladin", P, RV.TABLE.PALADIN } }) do
+    local M, raid = c[2], c[3]
+    local i2 = M.copy(M.DEFAULTS); i2.settings.rules = M.RULES; i2.level = 60
+    local v = RV.Values(M, i2, raid)
+    local int, spi = M.StatDelta(i2, "int"), M.StatDelta(i2, "spirit")
+    near(c[1] .. ": healing power is the unit", v.healing, 1, 1e-12)
+    near(c[1] .. ": MP5 is the table's", v.mp5, raid.mp5, 1e-12)
+    near(c[1] .. ": 1% haste is the table's", v.haste, raid.haste, 1e-9)
+    near(c[1] .. ": intellect = its mana + its crit", v.int, int.manaPool * raid.mana + 100 * int.crit * raid.crit, 1e-9)
+    local reg = (spi.combatRegen or 0) + raid.rested * ((spi.oocRegen or 0) - (spi.combatRegen or 0))
+    near(c[1] .. ": spirit = its healing + its regen", v.spirit, (spi.healing or 0) + reg * raid.mp5, 1e-9)
+    -- twice as much of a stat is worth twice as much; two items' worth adds up
+    near(c[1] .. ": a plain sum", RV.Worth(v, { int = 10, healing = 20, crit = 1 }), 10 * v.int + 20 + v.crit, 1e-9)
+    ok(c[1] .. ": nothing worth less than 0", v.int > 0 and v.spirit > 0 and v.crit > 0 and v.haste > 0)
+  end
+  -- your talents reach spirit: Spiritual Guidance and Meditation
+  local none, sg, med = E.copy(inp), E.copy(inp), E.copy(inp)
+  none.talents.spiritualGuidance, none.talents.meditation = 0, 0
+  sg.talents.spiritualGuidance, sg.talents.meditation = 5, 0
+  med.talents.spiritualGuidance, med.talents.meditation = 0, 3
+  local function spirit(i) return RV.Values(E, i, RV.TABLE.HOLY).spirit end
+  ok(string.format("spirit: %.2f with neither talent, %.2f with Spiritual Guidance, %.2f with Meditation", spirit(none), spirit(sg), spirit(med)),
+    spirit(sg) > spirit(none) + 0.2 and spirit(med) > spirit(none) + 0.2)
+  -- the casts for procs: the raid's, those of spells you don't know given to the ones you do
+  local st, t = E.Derive(inp), E.Talents(inp.talents)
+  local c = RV.Casts(E, st, t, inp.settings, RV.TABLE.HOLY)
+  local per, want = 0, 0
+  for _, s in ipairs(c.steps) do per = per + s.casts / c.fl * 60 end
+  for _, n in pairs(RV.TABLE.HOLY.casts) do want = want + n end
+  near("the casts a minute add up to the logs'", per, want, 1e-9)
 end
 
 print(string.format("\n%d passed, %d failed", passes, fails))

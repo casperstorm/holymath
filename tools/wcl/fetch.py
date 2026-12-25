@@ -30,6 +30,7 @@ It watches the API's points budget (rateLimitData) and waits when it's nearly us
 import argparse
 import collections
 import base64
+import http.client
 import json
 import os
 import re
@@ -250,9 +251,17 @@ def gql(query, variables=None, fatal=True):
                 except OSError:
                     pass
                 continue
+            if e.code >= 500 and attempt < 4:       # their server or its front door: try again
+                time.sleep(5 * (attempt + 1))
+                continue
             die("the API answered %d for %s: %s" % (e.code, api_url, e.read()[:200].decode("utf-8", "replace")))
         except GQLError as e:
             die(str(e))
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as e:
+            if attempt == 4:
+                die("no answer from %s: %s" % (api_url, getattr(e, "reason", e)))
+            time.sleep(5 * (attempt + 1))
+            continue
         if out.get("errors"):
             msg = "; ".join(sorted({x.get("message", "?") for x in out["errors"]}))
             if fatal:

@@ -258,7 +258,7 @@ end
 -- it, and a crit it forces on one that would have anyway adds nothing). nil: nothing to count.
 local function revelationPriest(E, S, base, c)
   local level = S.st.level or S.input.level or 60
-  local fl = math.max(1, S.input.settings.fightLength or 1)
+  local fl = math.max(1, base.fl or S.input.settings.fightLength or 1)
   local T = REVELATION_PRIEST
   local blocks = {}
   for _, s in ipairs(base.steps or {}) do
@@ -295,17 +295,19 @@ end
 
 -- A proc as the stats it gives on average over your fight (gear units: E.StatDelta's).
 --   Insight: 35% a heal, then 45 s before it can again, +100% spirit for 10 s (the game's spell
---     row): up for 10 / (45 + the wait for a proc), your spirit that much more on average.
+--     row): your spirit that much more on average. In raids it is up for the share it was in raid
+--     logs (base.insight, Models/RaidValues.lua); in a fight of the old model, 10 / (45 + the wait
+--     for a proc).
 --   Revelation: 8% on a heal that doesn't crit (wowsims' rate; Mercy's raid log: 38 of 418 Penance
 --     bolts, 7 of 75 Greater Heals), and the next spell that uses it crits. A priest's is counted
---     per block (revelationPriest); a paladin's as before: each direct heal 8% x the share of
---     casts that aren't Renew more likely to crit, of what wasn't a crit.
+--     per block (revelationPriest); a paladin's: each direct heal 6.8% more likely to crit, of what
+--     wasn't a crit (raid logs, Dec 2026: 28,545 procs in 424,488 heals of 8,518 paladins).
 function CR.ProcStats(E, S, proc, base)
-  local cps, direct = castsOf(base, S.input.settings.fightLength)
+  local cps, direct = castsOf(base, base.fl or S.input.settings.fightLength)
   if proc == "insight" then
     local rate = 0.35 * cps
     if rate <= 0 then return {} end
-    local share = math.min(1, 10 / (45 + 1 / rate))
+    local share = base.insight or math.min(1, 10 / (45 + 1 / rate))
     local m = E.Multipliers(S.input)
     -- st.insightSpirit: the average already in your stats (Insight on your weapon, Core.lua)
     local spirit = S.st.spirit - (S.st.insightSpirit or 0)
@@ -317,7 +319,7 @@ function CR.ProcStats(E, S, proc, base)
       local crit = revelationPriest(E, S, base, math.max(0, math.min(1, (S.st.crit or 0) - worn / 100)))
       if crit then return { crit = crit }, 0.08 end
     end
-    return { crit = 8 * direct * (1 - math.min(1, S.st.crit or 0)) }, 0.08
+    return { crit = 6.8 * direct * (1 - math.min(1, S.st.crit or 0)) }, 0.068
   end
   return {}
 end
@@ -353,10 +355,13 @@ function CR.EnchantOff(E, S, e)
 end
 
 -- One enchant as the item tooltips count it: e in place of cur, the
--- one on your item there (nil or unknown: none that heals), in effective HPS; with e nil, what
--- cur gives you, over no enchant. base: your playstyle's result now (S.weights.base).
-function CR.EnchantChange(E, S, base, cur, e)
+-- one on your item there (nil or unknown: none that heals); with e nil, what cur gives you, over
+-- no enchant. base: the casts its procs roll on (S.casts, the raid's). value(diff, input): what a
+-- change in gear stats is worth (the tooltips: healing power, Models/RaidValues.lua); without it,
+-- effective HPS from the fight model (the tests' and tools' lists).
+function CR.EnchantChange(E, S, base, cur, e, value)
   local function compare(diff, input)
+    if value then return value(diff, input or S.input) end
     return E.ConsumableCompare(S.rotation, S.st, input or S.input, diff, base) or 0
   end
   local off, inp = CR.EnchantOff(E, S, cur)

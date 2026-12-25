@@ -1,7 +1,9 @@
 --[[ Holy Math - Tooltips.lua
-     Item tooltips: how much effective HPS the item gains or loses you, by running
-     the whole model with the item swapped in (not a weight shortcut), with the set
-     bonuses it completes or breaks, and the verdict in a word (Upgrade, Downgrade).
+     Item tooltips: how much better or worse the item is than what you wear, in healing power,
+     and the verdict in a word (Upgrade, Downgrade, About equal). Each stat it changes, times what
+     that stat is worth to your spec in raid logs with your talents and buffs (S.values,
+     Models/RaidValues.lua); use and proc effects on average, set bonuses it completes or breaks,
+     and the enchant on it. A sum, so there is nothing to wait for and nothing to spread over frames.
      Spell tooltips (healing spells you know): what the rank heals per mana and per
      second after overheal, and which of your ranks is the most efficient - the same
      numbers as Your spells on the Math tab. The game's own tooltip can leave out
@@ -57,14 +59,6 @@ function ns.LinkKey(link)
   return key, num
 end
 
--- What a linked item's use and proc effects are worth to you (stats on average, healing
--- a second), from the item data, in your fight now: for the item tooltips everywhere.
--- r: the playstyle's result whose casts the procs roll on (default: yours).
-function ns.GearEffectsFor(link, S, r)
-  if not (S and S.base) then return nil end
-  return ns.GearEffects(link, S.input.settings, r or S.base)
-end
-
 -- The item data's row for a link, or nil.
 function ns.GearItem(link)
   local D = ns.GearData
@@ -78,30 +72,36 @@ function ns.GearItemFx(link)
   return it and it.fx and it or nil
 end
 
--- The same with your settings and a playstyle's result r (Core.lua counts what you wear
--- with it, before the rest of the state is there).
-function ns.GearEffects(link, set, r)
-  return ns.GearEffectsOf(ns.GearItemFx(link), set, r)
-end
--- the same for an item data row
-function ns.GearEffectsOf(it, set, r)
-  local solver = ns.GearSolve
-  if not (solver and it and it.fx and r) then return nil end
-  local ctx = { fl = set.fightLength, casts = {}, oh = set.overheal and set.overheal.FLASH or 0, pull = set.pullEvery,
-                potionMana = r.potions and r.potions.potionMana or 0 }
-  local total = (r.fiveSecondCasts or 0) + (r.innerFocus and r.innerFocus.casts or 0)
-  for _, s in ipairs(r.steps or {}) do
-    ctx.casts[s.key] = (ctx.casts[s.key] or 0) + s.casts + (s.pauseCasts or 0)
-    total = total + s.casts
-  end
-  ctx.cps = total / math.max(1, set.fightLength)
+-- What a linked item's use and proc effects give on average over a raid fight: stats, and healing
+-- a second. casts: what procs roll on (S.casts, Models/RaidValues.lua RV.Casts).
+function ns.GearEffects(link, casts)
+  local solver, it = ns.GearSolve, ns.GearItemFx(link)
+  if not (solver and it and casts) then return nil end
+  local ctx = { fl = casts.fl, pull = casts.pull, uses = casts.uses, useRate = casts.useRate, casts = {}, cps = ns.CastsPerSecond(casts), oh = casts.overheal,
+                potionMana = casts.potions.potionMana }
+  for _, s in ipairs(casts.steps) do ctx.casts[s.key] = s.casts end
   return solver.Effects(it, ctx)
+end
+function ns.CastsPerSecond(casts)
+  local n = 0
+  for _, s in ipairs(casts.steps) do n = n + s.casts end
+  return n / casts.fl
+end
+
+-- Does an effect of the item count with something from raid logs (how often healers use it and cast,
+-- their overheal, their potions) rather than from the item alone? Said on Shift.
+local function fromLogs(link)
+  local it = ns.GearItemFx(link)
+  for _, f in ipairs(it and it.fx or {}) do
+    if f.use or (f.p or 0) > 0 or f.on or f.cost or f.heal or f.potion then return true end
+  end
+  return false
 end
 
 -- Set bonuses. The game's stats already have the bonuses of what you wear in them, so an
 -- item is worth what it adds or takes away: the bonuses your gear gives with it on, less
 -- those it gives now (the item data's sets: healing, intellect, spirit, MP5, crit in %, and
--- a mana proc, valued as MP5 at your casts a second as the Gear tab did).
+-- a mana proc, valued as MP5 at the raid's casts a second).
 
 -- An item's set: the item data's, else the client's (GetItemInfo's 16th value), or nil.
 function ns.ItemSetID(link)
@@ -139,8 +139,8 @@ end
 
 -- What going from the pieces in old to those in new does to your set bonuses, set by
 -- set: { { id, name, n (the bonus's pieces), gained (true: new bonus; false: lost),
--- diff = { stat = change } } }, only the sets whose bonuses change. proc: the mana
--- proc's MP5 for 200 mana (5% a cast at cps casts a second).
+-- diff = { stat = change }, proc (a mana proc is in it) } }, only the sets whose bonuses change.
+-- proc: the mana proc's MP5 for 200 mana (5% a cast at cps casts a second).
 function ns.SetChanges(old, new, cps)
   local D = ns.GearData
   local out = {}
@@ -155,7 +155,7 @@ function ns.SetChanges(old, new, cps)
     local a, b = old[id] or 0, new[id] or 0
     local tiers = D.sets[id]
     if tiers and a ~= b then
-      local diff, top, any = {}, nil, false
+      local diff, top, any, proc = {}, nil, false, nil
       for pieces, bonus in pairs(tiers) do
         local sign = (b >= pieces and a < pieces) and 1 or ((a >= pieces and b < pieces) and -1 or 0)
         if sign ~= 0 then
@@ -163,6 +163,7 @@ function ns.SetChanges(old, new, cps)
           if not top or pieces > top then top = pieces end
           for stat, v in pairs(bonus) do
             if stat == "proc" then
+              proc = true
               diff.mp5 = (diff.mp5 or 0) + sign * 0.05 * v * (cps or 0) * 5
             elseif stat ~= "text" then
               diff[stat] = (diff[stat] or 0) + sign * v
@@ -170,18 +171,10 @@ function ns.SetChanges(old, new, cps)
           end
         end
       end
-      if any then out[#out + 1] = { id = id, name = setName(id), n = top, gained = b > a, diff = diff } end
+      if any then out[#out + 1] = { id = id, name = setName(id), n = top, gained = b > a, diff = diff, proc = proc } end
     end
   end
   return out
-end
-
--- Your casts a second in a playstyle's result (what procs on casts roll on), counted as
--- ns.GearEffects counts them.
-local function castsPerSecond(r, fl)
-  local total = (r.fiveSecondCasts or 0) + (r.innerFocus and r.innerFocus.casts or 0)
-  for _, s in ipairs(r.steps or {}) do total = total + s.casts end
-  return total / math.max(1, fl or 1)
 end
 
 local function itemID(link) return link and tonumber(link:match("item:(%d+)")) end
@@ -208,21 +201,21 @@ function ns.ItemLinkName(link)
   return col and (col .. name .. "|r") or name
 end
 
--- An item's value as the item tooltips show it: "+16.2 HPS (+1.8%)",
--- or one of them (the settings Show HPS and Show %), in green, red or gray. r = { d, pct }.
--- worth: what an item you wear gives you, not a change, so in white with no sign and no %
--- ("5.9 HPS"; the % only when the number is switched off; a loss still red with its minus).
-function ns.TipValue(r, worth)
-  local tip = ns.db and ns.db.tooltips or {}
-  local showNumber, showPct = tip.itemNumber ~= false, tip.itemPercent ~= false
-  if not (showNumber or showPct) then showNumber, showPct = true, true end
-  local col = r.d > 0.05 and GREEN or (r.d < -0.05 and RED or GRAY)
-  local fmt = "%+.1f"
-  if worth and r.d >= 0 then col, fmt = "|cffffffff", "%.1f" end
-  local pct = string.format(fmt .. "%%", (r.pct or 0) * 100)
-  local text = showNumber and string.format(fmt .. " HPS", r.d) or pct
-  if showNumber and showPct and not worth then text = text .. " (" .. pct .. ")" end
-  return col .. text .. "|r"
+-- A value as the item tooltips show it: "+24.3 healing power", in green, red or gray.
+-- total: the number the verdict is from, gray too when it's about equal (under RV.EVEN).
+-- worth: what an item you wear gives you, not a change, so in white with no sign ("26.2 healing
+-- power"; a loss still red with its minus).
+function ns.TipValue(d, worth, total)
+  local cut = total and ns.RaidValues.EVEN or 0.05
+  local col = d >= cut and GREEN or (d <= -cut and RED or GRAY)
+  local fmt = "%+.1f healing power"
+  if worth and d >= 0 then col, fmt = "|cffffffff", "%.1f healing power" end
+  return col .. string.format(fmt, d) .. "|r"
+end
+-- The verdict on a total: 1 Upgrade, -1 Downgrade, 0 About equal.
+local function verdictOf(d)
+  local even = ns.RaidValues.EVEN
+  return d >= even and 1 or (d <= -even and -1 or 0)
 end
 
 -- The enchant on an item link, for the item in slot: the enchant data's row for it
@@ -277,46 +270,34 @@ function ns.OtherStats(link, over)
   return out
 end
 
--- Shift's lines under Item: what each of the item's stats gives you, through the whole model, one
--- stat at a time, then its use or proc effect and the set bonuses it makes or breaks (or holds up).
--- Stats work together (intellect's mana is what spirit refills), so the stats and the effect are
--- scaled to add up to the item's number with the sets' shares: a little off one at a time, never
--- in sum. The stats that do nothing for healing come last, with no number.
+-- Shift's lines under Item: what each of the item's stats gives you, then its use or proc effect
+-- and the set bonuses it makes or breaks (or holds up). They add up to the item's number. The
+-- stats that do nothing for healing come last, with no number.
 -- p: the verdict's parts. Returns { { label, d (nil: nothing for healing), set = c } ... }.
 local STAT_WORDS = { { "healing", "%s%d Healing" }, { "int", "%s%d Intellect" }, { "spirit", "%s%d Spirit" },
   { "mp5", "%s%d MP5" }, { "crit", "%s%g%% Crit" }, { "haste", "%s%g%% Haste" } }
-local function fxWords(link)
+local FROM_LOGS = "estimate from raid logs"
+local function fxWords(link, logs)
   local it = ns.GearItemFx and ns.GearItemFx(link)
   local use, proc = false, false
   for _, f in ipairs(it and it.fx or {}) do if f.use then use = true else proc = true end end
-  return (use and not proc) and "Use effect" or ((proc and not use) and "Proc effect" or "Effects")
+  local words = (use and not proc) and "Use effect" or ((proc and not use) and "Proc effect" or "Effects")
+  return words .. (logs and " (" .. FROM_LOGS .. ")" or "")
 end
 function ns.ItemPartRows(p, link)
   if p.rows then return p.rows end
-  local S = ns.State()
-  if not (S and S.st and S.input) then return {} end
-  ns.FillSets(p.sets)
   if p.othersOf then p.others, p.othersOf = ns.OtherStats(p.othersOf[1], p.othersOf[2]), nil end
-  local rows, sum = {}, 0
+  local rows = {}
   for _, w in ipairs(STAT_WORDS) do
     local n = p.stats[w[1]] or 0
     if math.abs(n) > 1e-9 then
-      local d = E.Compare(p.key, S.st, S.input, { [w[1]] = n }) or 0
-      rows[#rows + 1] = { label = string.format(w[2], n < 0 and "-" or "+", math.abs(n)), d = d }
-      sum = sum + d
+      rows[#rows + 1] = { label = string.format(w[2], n < 0 and "-" or "+", math.abs(n)), d = n * (p.values[w[1]] or 0) }
     end
   end
   local anyFx = (p.heal or 0) ~= 0
   for _, v in pairs(p.fx or {}) do if math.abs(v) > 1e-9 then anyFx = true end end
-  if anyFx then
-    local d = (next(p.fx or {}) and E.Compare(p.key, S.st, S.input, p.fx) or 0) + (p.heal or 0)
-    rows[#rows + 1] = { label = fxWords(link), d = d }
-    sum = sum + d
-  end
-  local target = p.total
-  for _, c in ipairs(p.sets or {}) do target = target - (c.d or 0) end
-  local f = math.abs(sum) > 0.05 and target / sum or 1
-  if f > 0.5 and f < 2 then for _, r in ipairs(rows) do r.d = r.d * f end end
+  if anyFx then rows[#rows + 1] = { label = p.newFx and fxWords(link, p.logs) or
+      ("The effect it replaces" .. (p.logs and " (" .. FROM_LOGS .. ")" or "")), d = p.fxWorth } end
   table.sort(rows, function(a, b) return a.d > b.d end)
   for _, c in ipairs(p.sets or {}) do
     local verb = p.worth and "Part of" or (c.gained and "Completes" or "Breaks")
@@ -333,44 +314,16 @@ function ns.ItemPartRows(p, link)
   return rows
 end
 
-local verdictCache, baseCache = {}, {}
-function ns.ClearVerdicts() verdictCache, baseCache = {}, {} end
+local verdictCache = {}
+function ns.ClearVerdicts() verdictCache = {} end
 
--- Each set bonus's share of an item's number (c.d, c.pct): a model run of its own, so worked out
--- when a tooltip shows it, not for the arrow on a bag (20 Dec 2026). sets: a verdict's list.
-function ns.FillSets(sets)
-  local fill = sets and sets.fill
-  if not fill then return end
-  sets.fill = nil
-  local ok, err = pcall(fill)
-  if not ok then ns.LogError("itemTooltip", err) end
-end
-
--- The playstyle item tooltips are worked out for: the one Holy Math counts you as
--- (Core.lua's best playstyle for you).
-function ns.TooltipStyles(S)
-  S = S or ns.State()
-  return { S and S.rotation }
-end
-
--- A playstyle's result with your stats now (yours is already worked out).
-local function baseFor(S, key)
-  if key == S.rotation and S.base then return S.base end
-  if baseCache[key] == nil then
-    local input = S.input
-    local t = E.Talents(input.talents, input.settings.rules, input.settings.overrides)
-    baseCache[key] = E.Rotation(key, S.st, t, input.settings) or false
-  end
-  return baseCache[key] or nil
-end
-
--- What the item does for you in each playstyle: { rows = { { key, name, d, pct } },
--- same, over, hasUse }. A ring or trinket is weighed against the one it beats most
--- in the first playstyle, and the others against that same one.
+-- What the item does for you: { d (healing power, over what you wear), same, over, each, sets,
+-- enchant, worth, parts, offEmpty, hasUse }. A ring or trinket is weighed against each of the two
+-- you wear; the verdict is over the one it beats most.
 -- S: the state to work it out with (the bag arrows give theirs; default: yours now).
 local function Verdict(link, S)
   S = S or ns.State()
-  if not S or not S.base then return nil end
+  if not S or not S.values then return nil end
   if verdictCache[link] then return verdictCache[link] end
   local slots = G.SlotsFor(link)
   if not slots then return nil end
@@ -402,66 +355,44 @@ local function Verdict(link, S)
     end
   end
 
-  -- use and proc effects (trinkets above all), on average over your fight with the
-  -- playstyle's casts: the item's, less those of what it replaces (ns.GearEffectsFor, from the
-  -- item data)
-  local function effects(l, r)
-    if not (l and ns.GearEffectsFor) then return nil, 0 end
-    local ok, add, heal = pcall(ns.GearEffectsFor, l, S, r)
-    if ok and add then return add, heal or 0 end
-    return nil, 0
+  -- gear stats in healing power, and healing a second as healing power
+  local RV, raid = ns.RaidValues, S.raid
+  local function value(diff, input)
+    return RV.Worth((not input or input == S.input) and S.values or RV.Values(E, input, raid), diff)
+  end
+  -- use and proc effects (trinkets above all), on average over a raid fight: stats, healing a second
+  local function effects(l)
+    if not l then return nil, 0 end
+    local ok, add, heal = pcall(ns.GearEffects, l, S.casts)
+    if not ok then ns.LogError("itemEffects", add); return nil, 0 end
+    return add, add and heal or 0
   end
   -- set bonuses: the sets you wear now, and the item's
   local setsNow = ns.WornSetCounts()
   local itemSet = ns.ItemSetID(link)
-  local fl = S.input.settings.fightLength
-  -- diff (and heal, healing a second of the item's own) with the set bonuses that change
-  -- added, through the whole model: d, and each set's share of it (c.d: d less d without
-  -- that set's change)
-  local function compare(key, base, diff, heal, changes)
-    local full = {}
-    for k, v in pairs(diff) do full[k] = v end
-    for _, c in ipairs(changes) do for k, v in pairs(c.diff) do full[k] = (full[k] or 0) + v end end
-    local d = E.Compare(key, S.st, S.input, full)
-    if not d then return nil end
-    -- each set's share: when a tooltip shows it (ns.FillSets)
-    if #changes > 0 then
-      changes.fill = function()
-        for _, c in ipairs(changes) do
-          local without = {}
-          for k, v in pairs(full) do without[k] = v end
-          for k, v in pairs(c.diff) do without[k] = without[k] - v end
-          local dw = E.Compare(key, S.st, S.input, without)
-          c.d = dw and (d - dw) or 0
-          c.pct = base.ehps > 0 and c.d / base.ehps or 0
-        end
-      end
-    end
-    return d + heal
+  local cps = ns.CastsPerSecond(S.casts)
+  local function withSets(d, changes)
+    for _, c in ipairs(changes) do c.d = value(c.diff); d = d + c.d end
+    return d
   end
-  -- the item in place of one candidate, in one playstyle: d (effective HPS), pct, and the
-  -- set bonuses it completes or breaks (sets)
-  local function weigh(cand, key)
-    local base = baseFor(S, key)
-    if not base then return nil end
-    local newFx, newHeal = effects(link, base)
+  -- the item in place of what's in cand's slots: d, the set bonuses it completes or breaks (sets)
+  local function weigh(cand)
+    local newFx, newHeal = effects(link)
     local old, links = sumStats(cand)
     local same = sameItem(links[1], link)
-    local diff, any = {}, newFx ~= nil or newHeal > 0
-    local heal = newHeal
+    local any = newFx ~= nil or newHeal > 0
     -- kept apart for Shift's lines: the stats' change and the effects'
-    local stats, fxd = {}, {}
-    for k, v in pairs(newFx or {}) do fxd[k] = v end
+    local stats, fx, heal, logs = {}, {}, newHeal, newFx and fromLogs(link)
+    for k, v in pairs(newFx or {}) do fx[k] = v end
     for _, k in ipairs(RELEVANT) do
       stats[k] = (new[k] or 0) - (old[k] or 0)
-      diff[k] = stats[k] + (newFx and newFx[k] or 0)
       if (new[k] or 0) ~= 0 or (old[k] or 0) ~= 0 then any = true end
     end
     for _, l in ipairs(links) do
-      local oldFx, oldHeal = effects(l, base)
+      local oldFx, oldHeal = effects(l)
       if oldFx then
-        any = true
-        for k, v in pairs(oldFx) do diff[k] = (diff[k] or 0) - v; fxd[k] = (fxd[k] or 0) - v end
+        any, logs = true, logs or fromLogs(l)
+        for k, v in pairs(oldFx) do fx[k] = (fx[k] or 0) - v end
       end
       heal = heal - oldHeal
     end
@@ -469,113 +400,94 @@ local function Verdict(link, S)
     if not same then
       local after = ns.WornSetCounts(cand)
       if itemSet then after[itemSet] = (after[itemSet] or 0) + 1 end
-      sets = ns.SetChanges(setsNow, after, castsPerSecond(base, fl))
+      sets = ns.SetChanges(setsNow, after, cps)
       if #sets > 0 then any = true end
     end
     if not (any or same) then return nil end
-    local d = compare(key, base, diff, heal, sets)
-    if not d then return nil end
-    local pct = base.ehps > 0 and d / base.ehps or 0
-    return { d = d, pct = pct, same = same, links = links, newFx = newFx, sets = sets,
-             parts = { key = key, stats = stats, fx = fxd, heal = heal, sets = sets, total = d } }
+    local fxWorth = value(fx) + heal / raid.hps
+    return { d = withSets(value(stats) + fxWorth, sets), same = same, links = links, newFx = newFx, sets = sets, logs = logs,
+             parts = { values = S.values, stats = stats, fx = fx, heal = heal, fxWorth = fxWorth, sets = sets,
+                       newFx = newFx ~= nil, logs = logs } }
   end
 
-  local styles = ns.TooltipStyles(S)
-  local first, pick, best = styles[1], nil, nil
+  local pick, best
   local each = {}   -- two rings or trinkets: the item in place of each, best first
   for _, cand in ipairs(candidates) do
-    local w = weigh(cand, first)
-    if w then each[#each + 1] = { over = w.links[1] or false, d = w.d, pct = w.pct } end
+    local w = weigh(cand)
+    if w then each[#each + 1] = { over = w.links[1] or false, d = w.d } end
     if w and (not best or w.d > best.d) then best, pick = w, cand end
   end
   if not best then verdictCache[link] = false; return nil end
-  local out = { rows = {}, same = best.same }
+  local out = { d = best.d, same = best.same }
   if #candidates > 1 then
     out.over = best.links[1] or false   -- false = an empty slot
     table.sort(each, function(a, b) return a.d > b.d end)
     -- two of the same item worn: one line says it
     if #each == 2 and each[1].over and each[2].over and sameItem(each[1].over, each[2].over) then each[2] = nil end
-    out.each = each
-  end
-  for i, key in ipairs(styles) do
-    local w = i == 1 and best or weigh(pick, key)
-    if w then
-      local r = E.ROTATIONS[key]
-      out.rows[#out.rows + 1] = { key = key, name = r and r.name or key, d = w.d, pct = w.pct }
-    end
+    out.each, out.logs = each, best.logs
   end
   -- an enchant on the item (one in your bags): on it, it takes the place of the one on yours,
   -- which the number above keeps (as if moved over). Shown when the two differ: the item, the
   -- enchant (CR.EnchantChange: it in place of yours) and the two together.
   local CR = ns.ConsumableRank
-  if not best.same and #out.rows == 1 and not out.each and CR and CR.EnchantChange then
+  if not best.same and not out.each and CR then
     local e = ns.LinkEnchant(link, pick[1])
     local cur = best.links[1] and ns.LinkEnchant(best.links[1], pick[1])
     if e and not e.unknown and not (cur and cur.id == e.id) then
-      local base = baseFor(S, first)
-      local ok, ed = ns.Whole(CR.EnchantChange, E, S, base, cur, e)
-      if ok and ed then
-        local total = out.rows[1].d + ed
-        out.enchant = { e = e, d = ed, pct = base.ehps > 0 and ed / base.ehps or 0,
-                        total = { d = total, pct = base.ehps > 0 and total / base.ehps or 0 } }
-      elseif not ok then ns.LogError("itemEnchant", ed) end
+      local ok, ed = pcall(CR.EnchantChange, E, S, S.casts, cur, e, value)
+      if ok then out.enchant = { e = e, d = ed, total = out.d + ed }
+      else ns.LogError("itemEnchant", ed) end
     end
   end
-  if not best.same and #out.rows == 1 and not out.each then
+  if not best.same and not out.each then
     out.parts = best.parts
     out.parts.othersOf = { link, best.links }   -- its other stats: read when Shift shows them
   end
   out.offEmpty = offEmpty and not best.same or nil
   out.hasUse = new.hasUse and not best.newFx   -- an effect the data has is in the number
   out.sets = best.sets
-  -- the item you wear: what it gives you, against an empty slot, in the first playstyle,
-  -- with the set bonuses it holds up (they go when it comes off)
+  -- the item you wear: what it gives you, against an empty slot, with the set bonuses it holds
+  -- up (they go when it comes off)
   if best.same then
-    local base = baseFor(S, first)
-    local fx, heal = effects(link, base)
-    local diff = {}
-    for _, k in ipairs(RELEVANT) do diff[k] = (new[k] or 0) + (fx and fx[k] or 0) end
-    local sets = ns.SetChanges(ns.WornSetCounts(pick), setsNow, castsPerSecond(base, fl))
-    local d = compare(first, base, diff, heal, sets)
-    if d then
-      -- a share of your healing now, which has the item in it
-      out.worth = { d = d, pct = base.ehps > 0 and d / base.ehps or 0 }
-      out.sets = sets
-      local own = {}
-      for _, k in ipairs(RELEVANT) do own[k] = new[k] or 0 end
-      out.parts = { key = first, stats = own, fx = fx or {}, heal = heal or 0, sets = sets, total = d, worth = true,
-                    othersOf = { link } }
-      -- the enchant on it: Item, as above (the enchant left on), what the enchant gives you (the
-      -- enchant's CR.EnchantChange) and the two together. The game's stats have it in them.
-      local CR = ns.ConsumableRank
-      local _, worn = sumStats(pick)
-      local e = CR and CR.EnchantChange and ns.LinkEnchant(worn[1], pick[1])
-      if e and not e.unknown then
-        local ok, ed = ns.Whole(CR.EnchantChange, E, S, base, e, nil)
-        if ok and ed then
-          local total = d + ed
-          out.enchant = { e = e, d = ed, pct = base.ehps > 0 and ed / base.ehps or 0,
-                          total = { d = total, pct = base.ehps > 0 and total / base.ehps or 0 } }
-        elseif not ok then ns.LogError("itemEnchant", ed) end
-      end
+    local fx, heal = effects(link)
+    local own = {}
+    for _, k in ipairs(RELEVANT) do own[k] = new[k] or 0 end
+    local fxWorth = value(fx or {}) + heal / raid.hps
+    local sets = ns.SetChanges(ns.WornSetCounts(pick), setsNow, cps)
+    out.worth = withSets(value(own) + fxWorth, sets)
+    out.sets = sets
+    out.parts = { values = S.values, stats = own, fx = fx or {}, heal = heal, fxWorth = fxWorth, sets = sets, worth = true,
+                  newFx = true, logs = fromLogs(link), othersOf = { link } }
+    -- the enchant on it: Item, as above (the enchant left on), what the enchant gives you
+    -- (CR.EnchantChange) and the two together. The game's stats have it in them.
+    local _, worn = sumStats(pick)
+    local e = CR and ns.LinkEnchant(worn[1], pick[1])
+    if e and not e.unknown then
+      local ok, ed = pcall(CR.EnchantChange, E, S, S.casts, e, nil, value)
+      if ok then out.enchant = { e = e, d = ed, total = out.worth + ed }
+      else ns.LogError("itemEnchant", ed) end
     end
   end
   verdictCache[link] = out
   return out
 end
--- for callers outside: the whole verdict, each set's share worked out
-function ns.ItemVerdict(link)
-  local v = Verdict(link)
-  if v then ns.FillSets(v.sets) end
-  return v
+ns.ItemVerdict = Verdict
+
+-- Are the item lines on? (2.12.1 and before could also switch off its two numbers: both off, no lines.)
+function ns.ItemLines()
+  local tip = ns.db and ns.db.tooltips or {}
+  return tip.items ~= false and not (tip.itemNumber == false and tip.itemPercent == false)
+end
+function ns.SetItemLines(on)
+  local tip = ns.db.tooltips
+  tip.items = on
+  if on and tip.itemNumber == false and tip.itemPercent == false then tip.itemNumber, tip.itemPercent = nil, nil end
 end
 
 local function addItemLines(tt, link)
   ns.Count("itemHook")
   if not ns.enabled or type(link) ~= "string" or tt.fpLink == link then return end
-  local tip = ns.db and ns.db.tooltips or {}
-  local showNumber, showPct = tip.itemNumber ~= false, tip.itemPercent ~= false
-  if tip.items == false or not (showNumber or showPct) then return end
+  if not ns.ItemLines() then return end
   local okEq, why = pcall(G.CannotEquip, link)
   if not okEq then ns.LogError("cannotEquip", why); why = nil end
   if why then
@@ -585,41 +497,43 @@ local function addItemLines(tt, link)
   end
   local ok, v = pcall(Verdict, link)
   if not ok then ns.LogError("itemTooltip", v); return end
-  if not v or #v.rows == 0 then return end
-  local isSame = v.same
-  for _, r in ipairs(v.rows) do if math.abs(r.d) >= 0.05 then isSame = false end end
+  if not v then return end
+  local isSame = v.same and math.abs(v.d) < 0.05
   tt.fpLink = link
-  -- "+16.2 HPS (+1.8%)", or one of them, in green, red or gray. worth: what an item you
-  -- wear gives you, not a change, so in white with no sign and no % ("5.9 HPS"; the %
-  -- only when the number is switched off; a loss still red with its minus)
-  local function value(r, worth) return ns.TipValue(r, worth) end
+  local value = ns.TipValue
+  local more = v.parts ~= nil or v.logs   -- something to add on Shift
+  local shift = shiftDown() and more
+  tt.hmItemShift, tt.hmItemParts = shiftDown(), more
+  -- Shift: a gray line under a number that counts on what healers do in raid logs (how often they
+  -- cast, their overheal, their potions)
+  local function logNote(text)
+    if shift then tt:AddLine(GRAY .. "    " .. text .. " " .. FROM_LOGS .. "|r") end
+  end
   -- the set bonuses the item completes or breaks (or, worn, holds up), each with its
   -- share of the number above
   local function setLines(worth)
-    ns.FillSets(v.sets)
-    -- shown even when worth nothing to you (8 MP5 with mana to spare: +0.0, in gray)
     for _, c in ipairs(v.sets or {}) do
       local verb = worth and "Part of" or (c.gained and "Completes" or "Breaks")
-      tt:AddDoubleLine(string.format("  %s %s (%d)", verb, c.name, c.n), value(c, worth), 1, 1, 1, 1, 1, 1)
+      tt:AddDoubleLine(string.format("  %s %s (%d)", verb, c.name, c.n), value(c.d, worth), 1, 1, 1, 1, 1, 1)
+      if c.proc then logNote("Its mana back is an") end
     end
   end
   -- the verdict in a word after the header, in the number's colour
   local function header(d)
-    if d > 0.05 then tt:AddLine(TAG .. ": " .. GREEN .. "Upgrade|r")
-    elseif d < -0.05 then tt:AddLine(TAG .. ": " .. RED .. "Downgrade|r")
-    else tt:AddLine(TAG .. ": " .. GRAY .. "No change|r") end
+    local k = verdictOf(d)
+    if k > 0 then tt:AddLine(TAG .. ": " .. GREEN .. "Upgrade|r")
+    elseif k < 0 then tt:AddLine(TAG .. ": " .. RED .. "Downgrade|r")
+    else tt:AddLine(TAG .. ": " .. GRAY .. "About equal|r") end
   end
   -- an enchant on the item: three lines, the item, the enchant in gray and the two together
-  --     Item                  10.4 HPS
-  --     Enchant (+8 Int)       4.8 HPS
-  --     Total                 15.2 HPS
+  --     Item                  26.4 healing power
+  --     Enchant (+8 Int)       8.2 healing power
+  --     Total                 34.6 healing power
   -- Shift: under the item's line, what each of its stats gives (ns.ItemPartRows), in gray
-  --     Item                 10.4 HPS
-  --       +15 Healing         4.6
-  --       +12 Intellect       3.9
+  --     Item                 26.4 healing power
+  --       +15 Healing        15.0
+  --       +11 Intellect      11.4
   --       +22 Stamina           -
-  local shift = shiftDown() and v.parts ~= nil
-  tt.hmItemShift, tt.hmItemParts = shiftDown(), v.parts ~= nil
   -- noSets: the set bonuses have lines of their own (an item over yours), so not here too
   local function partLines(worth, noSets)
     if not shift then return end
@@ -631,101 +545,88 @@ local function addItemLines(tt, link)
       local val = "-"
       if r.d then val = string.format((worth and r.d >= 0) and "%.1f" or "%+.1f", r.d) end
       tt:AddDoubleLine("    " .. r.label, GRAY .. val .. "|r", 0.62, 0.62, 0.62, 1, 1, 1)
+      if r.set and r.set.proc then logNote("Its mana back is an") end
       end
     end
   end
-  local function enchantLines(item, worth)
+  local function enchantLine(worth)
     local en = v.enchant
-    tt:AddDoubleLine("  Item", value(item, worth), 1, 1, 1, 1, 1, 1)
-    partLines(worth)
-    local ev = value(en, worth)
+    local ev = value(en.d, worth)
     if worth and en.d >= 0 then ev = ev:gsub("^|c%x%x%x%x%x%x%x%x", GRAY) end
     tt:AddDoubleLine("  Enchant (" .. ns.EnchantWords(en.e) .. ")", ev, 0.62, 0.62, 0.62, 1, 1, 1)
-    tt:AddDoubleLine("  Total", value(en.total, worth), 1, 1, 1, 1, 1, 1)
+    if en.e.proc then logNote("Its proc is an") end
   end
-  if isSame and v.worth and v.enchant and math.abs(v.enchant.total.d) >= 0.05 then
+  if isSame and v.worth and v.enchant and math.abs(v.enchant.total) >= 0.05 then
     --   Holy Math
     --     Item / Enchant (+8 Int) / Total, then the set bonuses it holds up
     tt:AddLine(TAG)
-    enchantLines(v.worth, true)
+    tt:AddDoubleLine("  Item", value(v.worth, true), 1, 1, 1, 1, 1, 1)
+    partLines(true)
+    enchantLine(true)
+    tt:AddDoubleLine("  Total", value(v.enchant.total, true), 1, 1, 1, 1, 1, 1)
     if not shift then setLines(true) end
-  elseif isSame and v.worth and math.abs(v.worth.d) >= 0.05 then
+  elseif isSame and v.worth and math.abs(v.worth) >= 0.05 then
     -- what the item you wear gives you, over an empty slot; indented under the header
     -- like the game's own lists (Disenchant results)
     --   Holy Math
-    --     Equipped                          26.2 HPS
-    --     Part of Vestments of the Virtuous (3)   3.1 HPS
+    --     Equipped                          26.2 healing power
+    --     Part of Vestments of the Virtuous (3)   3.1 healing power
     tt:AddLine(TAG)
     tt:AddDoubleLine("  Equipped", value(v.worth, true), 1, 1, 1, 1, 1, 1)
     partLines(true)
     if not shift then setLines(true) end
   elseif isSame then
     tt:AddLine(TAG .. ": equipped")
-  elseif #v.rows == 1 and not (v.each and #v.each > 0) then
+  elseif not v.each then
     -- the verdict, then the value right-aligned under it, like the game's own lists
     --   Holy Math: Upgrade
-    --     Over what you wear                  +20.5 HPS (+1.9%)
+    --     Over what you wear                  +24.3 healing power
     -- a set bonus it completes or breaks, or an enchant on it from your bags (in place of
     -- yours): the item on its own, each of those, and the Total the verdict is from, so a
     -- set line never reads as a second total (the maintainer's ask, 2026-12-21)
     --   Holy Math: Upgrade
-    --     Item                                    +6.5 HPS (+0.9%)
-    --     Breaks Vestments of the Virtuous (6)    -3.6 HPS (-0.5%)
-    --     Enchant (+4 Int, +4 Spirit)             -1.0 HPS (-0.1%)
-    --     Total                                   +1.9 HPS (+0.3%)
-    ns.FillSets(v.sets)
-    local sets = v.sets or {}
-    local en = v.enchant
-    local total = en and en.total or v.rows[1]
-    header(total.d)
+    --     Item                                    +16.5 healing power
+    --     Breaks Vestments of the Virtuous (6)     -3.6 healing power
+    --     Enchant (+4 Int, +4 Spirit)              -1.0 healing power
+    --     Total                                   +11.9 healing power
+    local sets, en = v.sets or {}, v.enchant
+    local total = en and en.total or v.d
+    header(total)
     if #sets == 0 and not en then
-      tt:AddDoubleLine("  Over what you wear", value(v.rows[1]), 1, 1, 1, 1, 1, 1)
+      tt:AddDoubleLine("  Over what you wear", value(total, false, true), 1, 1, 1, 1, 1, 1)
       partLines(false)
     else
-      local item = { d = v.rows[1].d, pct = v.rows[1].pct or 0 }
-      for _, c in ipairs(sets) do item.d, item.pct = item.d - (c.d or 0), item.pct - (c.pct or 0) end
+      local item = v.d
+      for _, c in ipairs(sets) do item = item - c.d end
       tt:AddDoubleLine("  Item", value(item), 1, 1, 1, 1, 1, 1)
       partLines(false, true)
       setLines(false)
-      if en then
-        tt:AddDoubleLine("  Enchant (" .. ns.EnchantWords(en.e) .. ")", value(en), 0.62, 0.62, 0.62, 1, 1, 1)
-      end
-      tt:AddDoubleLine("  Total", value(total), 1, 1, 1, 1, 1, 1)
+      if en then enchantLine(false) end
+      tt:AddDoubleLine("  Total", value(total, false, true), 1, 1, 1, 1, 1, 1)
     end
-  elseif #v.rows == 1 then
+  else
     -- a ring or trinket: a line for each of the two you wear, best first, then the set
     -- bonuses the best one completes or breaks (in its number)
-    --     In place of Snake Hoop               +7.1 HPS (+0.7%)
-    --     In place of Healer's Band            -3.0 HPS (-0.3%)
-    header(v.rows[1].d)
+    --     In place of Snake Hoop               +7.1 healing power
+    --     In place of Healer's Band            -3.0 healing power
+    header(v.d)
     for _, e in ipairs(v.each) do
-      tt:AddDoubleLine("  In place of " .. ns.ItemLinkName(e.over or nil), value(e), 1, 1, 1, 1, 1, 1)
+      tt:AddDoubleLine("  In place of " .. ns.ItemLinkName(e.over or nil), value(e.d, false, true), 1, 1, 1, 1, 1, 1)
     end
-    setLines(false)
-  else
-    --   Holy Math: Upgrade
-    --     Renew filler          +16.2 HPS (+1.8%)
-    --     Flash Heal filler     +12.0 HPS (+1.9%)
-    header(v.rows[1].d)
-    for _, r in ipairs(v.rows) do tt:AddDoubleLine("  " .. r.name, value(r), 1, 0.82, 0, 1, 1, 1) end
+    if v.logs then logNote("Use and proc effects are an") end
     setLines(false)
   end
-  if not isSame and #v.rows > 1 and v.over ~= nil then tt:AddLine(GRAY .. "  in place of|r " .. ns.ItemLinkName(v.over or nil)) end
   if v.offEmpty then tt:AddLine(GRAY .. "  With nothing in your off hand|r") end
   if v.hasUse then tt:AddLine(GRAY .. "  Use or proc effect not counted|r") end
 end
 
 -- The item tooltip's verdict as a number, for the arrows on your bags (BagArrows.lua): 1 Upgrade,
--- -1 Downgrade, 0 No change (or the item you wear); nil when the tooltip has no verdict (not gear
+-- -1 Downgrade, 0 About equal (or the item you wear); nil when the tooltip has no verdict (not gear
 -- for you, can't use it, no numbers yet). Same rules as addItemLines above.
 local function arrowOf(v)
-  if not v or #v.rows == 0 then return nil end
-  local isSame = v.same
-  for _, r in ipairs(v.rows) do if math.abs(r.d) >= 0.05 then isSame = false end end
-  if isSame then return 0 end
-  local d = v.enchant and v.enchant.total.d or v.rows[1].d
-  if d > 0.05 then return 1 elseif d < -0.05 then return -1 end
-  return 0
+  if not v then return nil end
+  if v.same and math.abs(v.d) < 0.05 then return 0 end
+  return verdictOf(v.enchant and v.enchant.total or v.d)
 end
 local function usable(link)
   if not ns.enabled or type(link) ~= "string" then return false end
@@ -733,17 +634,12 @@ local function usable(link)
   if not okEq then ns.LogError("cannotEquip", why); why = nil end
   return not why
 end
-function ns.ItemUpgrade(link)
+-- S: the state to use (default: yours now).
+function ns.ItemUpgrade(link, S)
   if not usable(link) then return nil end
-  local ok, v = pcall(Verdict, link)
+  local ok, v = pcall(Verdict, link, S)
   if not ok then ns.LogError("itemArrow", v); return nil end
   return arrowOf(v)
-end
--- The same for the bag arrows' work a little each frame (BagArrows.lua), with their state S: no
--- pcall around the model, whose work can't be put down inside one. An error goes to the caller.
-function ns.ItemUpgradeSliced(link, S)
-  if not usable(link) then return nil end
-  return arrowOf(Verdict(link, S))
 end
 
 -- The game sizes a tooltip to its lines when it shows it. One already on screen that the
@@ -765,7 +661,7 @@ local spellCache = { state = nil, byId = {}, ranks = {} }
 
 local function SpellRank(id)
   local S = ns.State()
-  if not S or not S.base or not S.info or not S.info.spellIds then return nil end
+  if not S or S.st.invalid or not S.info or not S.info.spellIds then return nil end
   if spellCache.state ~= S then
     spellCache = { state = S, byId = {}, ranks = {} }
     for _, s in ipairs(S.info.spellIds) do spellCache.byId[s.id] = s end

@@ -51,7 +51,7 @@ function Engine.Install(E)
 
   -- The range a typed value must be in (a bad saved value must never break a rebuild,
   -- and none in range may make a cost, cast time or heal go below zero).
-  local STAT_RANGE = { healing = { 0, 1e5 }, healingFromSpirit = { 0, 1e5 }, crit = { 0, 1 }, critMulti = { 1, 5 },
+  local STAT_RANGE = { healing = { 0, 1e5 }, crit = { 0, 1 }, critMulti = { 1, 5 },
                        haste = { 0, 2 }, manaPool = { 1, 1e6 }, mp5 = { 0, 1e4 }, oocRegen = { 0, 1e5 },
                        castingShare = { 0, 1 }, critPerInt = { 0.001, 1 } }
   function E.OverrideRange(id)
@@ -91,7 +91,7 @@ function Engine.Install(E)
     end
     if math.abs((add.crit or 0) * 100) >= 0.05 then parts[#parts + 1] = string.format("%+.1f%% crit", add.crit * 100) end
     if #parts == 0 then return nil end
-    return "These include what your items and weapon enchant give on average over your fight (" ..
+    return "These include what your items and weapon enchant give on average over a raid fight (" ..
       table.concat(parts, ", ") .. "), which the game's own numbers leave out. /hm check lists them."
   end
 
@@ -207,16 +207,47 @@ function Engine.Install(E)
       if type(s.overheal) == "table" and s.overheal.PWS == 0 then s.overheal.PWS = 0.15; changed = true end
       s.defaultsV3 = true
     end
-    -- 19 Dec 2026: overheal by raid size (E.RAID_OVERHEAL, priests). Saved overheal that is still
-    -- the old starting values moves to a 20-man raid's; overheal you set yourself stays.
+    -- 19 Dec 2026: overheal from raid logs (E.RAID_OVERHEAL, priests). Saved overheal that is still
+    -- the old starting values moves to it; overheal you set yourself stays.
     if not s.raidOverhealV4 then
       if E.RAID_OVERHEAL and type(s.overheal) == "table" then
         local same = true
         for k, v in pairs(E.DEFAULTS.settings.overheal) do if s.overheal[k] ~= v then same = false end end
-        if same then s.overheal = copy(E.RAID_OVERHEAL[E.RAID_SIZE_DEFAULT]); changed = true end
+        if same then s.overheal = copy(E.RAID_OVERHEAL); changed = true end
       end
       s.raidOverhealV4 = true
     end
+    -- 24 Dec 2026: no Raid size setting any more. A spell's overheal that is still what the saved size
+    -- filled in goes to the one default; overheal you set yourself stays.
+    if s.raidSize ~= nil then
+      local old = E.OLD_RAID_OVERHEAL and E.OLD_RAID_OVERHEAL[s.raidSize]
+      if old and type(s.overheal) == "table" then
+        for k, v in pairs(old) do if s.overheal[k] == v then s.overheal[k] = E.RAID_OVERHEAL[k] end end
+      end
+      s.raidSize, changed = nil, true
+    end
+    return E.MigrateToLogs(s) or changed
+  end
+
+  -- 25 Dec 2026: every assumed setting measured on raid logs (the class's E.RAID_DEFAULTS and
+  -- E.RAID_OVERHEAL). A saved one that is still what it started at moves to the measured number, once;
+  -- what you set yourself stays. People reached by group heals is a number per spell now.
+  function E.MigrateToLogs(s)
+    if s.raidLogsV5 then return false end
+    local changed, was = false, E.OLD_DEFAULTS
+    for k, v in pairs(E.RAID_DEFAULTS) do
+      if s[k] ~= nil and s[k] == was[k] then s[k] = v; changed = true end
+    end
+    if type(s.overheal) == "table" then
+      for k, v in pairs(was.overheal) do
+        if s.overheal[k] == v then s.overheal[k] = E.RAID_OVERHEAL[k]; changed = true end
+      end
+    end
+    if s.groupHits ~= nil then
+      if s.groupHits ~= 5 then s.pohHits, s.novaHits = s.groupHits, s.groupHits end
+      s.groupHits, changed = nil, true
+    end
+    s.raidLogsV5 = true
     return changed
   end
 

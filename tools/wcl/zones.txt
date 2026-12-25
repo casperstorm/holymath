@@ -17,3 +17,5 @@ Lower Blackrock Spire
 
 # Raids
 Onyxia
+Hyjal Summit
+Barrow Deeps

@@ -9,6 +9,10 @@ local E = setmetatable({}, { __index = function(_, k) return ns.model and ns.mod
 
 -- Saved settings live per class: HolyMathDB.PRIEST = { settings, ... },
 -- so another healer class can be added without touching the priest's settings.
+-- Gear is valued from raid logs (Models/RaidValues.lua): of these, the spell numbers use overheal,
+-- the bounces and people reached, Litany of Light's share, the Oath's target and the Vigil (all set on
+-- the Math tab). The rest (rotation, fight length, potions, mana from others...) belong to the old
+-- fight model: kept for its tests and tools, and so an older version finds them as they were.
 local ACTIVE_DEFAULT = 0.75   -- top healing priests on Warcraft Logs (see the activeShare row's help)
 local function ClassDefaults(model)
   local d = { rotation = model.BEST, settings = model.copy(model.DEFAULTS.settings) }
@@ -25,7 +29,7 @@ local function ClassDefaults(model)
   d.settings.blessingOfWisdom, d.settings.manaSpring = true, true
   -- raid-realistic stat values (19 Dec 2026): your stats as in a raid (Game.lua G.ToRaidStats), a
   -- stat's worth over a mix of fights (Models/Engine.lua E.FightMix), Penance as often as people
-  -- cast it (Models/Priest.lua E.CooldownUse), overheal by raid size (E.RAID_OVERHEAL)
+  -- cast it (Models/Priest.lua E.CooldownUse), overheal from raid logs (E.RAID_OVERHEAL)
   d.settings.raidStats, d.settings.statMix, d.settings.penanceUse = true, true, 0.75
   -- steadier stat values (Fable's review of the swings, 19 Dec 2026): shields and filler split by
   -- your mana (Models/Priest.lua), cooldowns at their expected uses, haste's extra casts at 60%
@@ -36,18 +40,17 @@ local function ClassDefaults(model)
   -- (and which ranks) heal most with its mana and time (Models/Priest.lua rotationPass)
   -- (priests only: the paladin model has no plan and keeps its lists, three fights and haste as before)
   d.settings.adaptive = model.ADAPTIVE or nil
-  if model.RAID_OVERHEAL then
-    d.settings.raidSize = model.RAID_SIZE_DEFAULT
-    d.settings.overheal = model.copy(model.RAID_OVERHEAL[model.RAID_SIZE_DEFAULT])
-  end
+  -- where the settings start: measured on raid logs (E.RAID_DEFAULTS, E.RAID_OVERHEAL)
+  for k, v in pairs(model.RAID_DEFAULTS or {}) do d.settings[k] = v end
+  if model.RAID_OVERHEAL then d.settings.overheal = model.copy(model.RAID_OVERHEAL) end
+  d.settings.groupHits = nil   -- (a number for each group heal; the tests' sheet has one)
   return d
 end
 ns.ClassDefaults = ClassDefaults
 
--- What the tooltips show (Stats tab of the window): the item line at all,
--- the change in healing per second, the change in %, and the spell line; and the
+-- What the tooltips show (the window's Options tab): the item lines, the spell lines; and the
 -- upgrade arrows on your bags and bank (BagArrows.lua).
-local TOOLTIP_DEFAULTS = { items = true, itemNumber = true, itemPercent = true, spells = true, bagArrows = true }
+local TOOLTIP_DEFAULTS = { items = true, spells = true, bagArrows = true }
 function ns.TooltipDefaults()
   local d = {}
   for k, v in pairs(TOOLTIP_DEFAULTS) do d[k] = v end
@@ -66,18 +69,6 @@ local function merge(dst, src)
 end
 
 local function say(msg, ...) print("|cffffd100Holy Math|r: " .. string.format(msg, ...)) end
-
--- pcall for the model's work that must finish in one go. The bag arrows work an item out a
--- little each frame (BagArrows.lua, the model's E.breathe), and that can't stop inside a pcall:
--- it is switched off for the call.
-local function back(m, pause, ...) m.breathe = pause; return ... end
-function ns.Whole(fn, ...)
-  local m = ns.model
-  local pause = m and m.breathe
-  if not pause then return pcall(fn, ...) end
-  m.breathe = nil
-  return back(m, pause, pcall(fn, ...))
-end
 
 ---------------------------------------------------------------------------
 -- State: rebuilt from the game whenever something changed (not in combat,
@@ -125,187 +116,23 @@ local function fingerprint(v)
   return "{" .. table.concat(out, ",") .. "}"
 end
 
--- The playstyle Holy Math counts your healing with: the best mix of every spell you
--- can cast (Models/Priest.lua E.BuildPlaystyle), found again only when what decides
--- it changes (talents, level, the spells you know, the settings), not with every
--- stat that moves.
--- Your stats are in what decides it too (19 Dec 2026): kept from other stats, the same gear and
--- settings gave other playstyles and stat values by what you wore when it last ran. A new search
--- keeps the playstyle you have unless the new one heals 2% more, so it doesn't hop between two
--- that heal about the same (each with its own stat values).
-local bestCache = {}
-local BEST_MARGIN = 1.02
 local function statsKey(st)
   local parts = {}
   for k, v in pairs(st) do if type(v) == "number" then parts[#parts + 1] = k .. "=" .. string.format("%.5g", v) end end
   table.sort(parts)
   return table.concat(parts, ",")
 end
-local planCache, planCount, lastPlan = {}, 0, {}   -- the plan's (settings.adaptive): your stats before and after what you wear
-local function bestPlaystyle(st, input)
-  local key = fingerprint(input.talents) .. "|" .. tostring(st.level) .. "|" .. fingerprint(input.settings) .. "|" .. statsKey(st)
-  if input.settings.adaptive then
-    if planCache[key] == nil then
-      local use = {}
-      for _, k in ipairs(E.BUILD_SPELLS) do use[k] = true end
-      local ok, r = pcall(E.BuildPlaystyle, use, st, input)
-      if not ok and ns.LogError then ns.LogError("best", r) end
-      if planCount >= 4 then planCache, planCount = {}, 0 end
-      planCache[key], planCount = (ok and r and r.def) or false, planCount + 1
-    end
-    bestCache = { key = key, def = planCache[key] or nil }
-    return bestCache.def
-  end
-  if bestCache.key ~= key then
-    -- only your stats changed (a buff, a proc): keep the one you have and search again in the
-    -- background, a little each frame and never in a fight; Best moves over when it's done
-    local shape = fingerprint(input.talents) .. "|" .. tostring(st.level) .. "|" .. fingerprint(input.settings)
-    if ns.bestJob and bestCache.def and bestCache.shape == shape then
-      ns.bestJob.Start(key, shape, st, input)
-      return bestCache.def
-    end
-    local use = {}
-    for _, k in ipairs(E.BUILD_SPELLS) do use[k] = true end
-    local ok, r = pcall(E.BuildPlaystyle, use, st, input)
-    if not ok and ns.LogError then ns.LogError("best", r) end
-    return ns.BestFound(key, shape, st, input, ok and r or nil)
-  end
-  return bestCache.def
-end
--- A search's answer (r: E.BuildPlaystyle's), with the 2% rule: the one you had stays unless the
--- new one is that much better (so Best doesn't hop between two near the same).
-function ns.BestFound(key, shape, st, input, r)
-  do
-    local def = r and r.def or nil
-    local prev = bestCache.def
-    -- (the plan: one answer for the same stats and settings, nothing to hop between, so no margin)
-    if def and prev and r.result and not input.settings.adaptive and fingerprint(prev.steps) ~= fingerprint(def.steps) then
-      local set = input.settings
-      local saved = E.ROTATIONS[E.BEST]
-      local okp, res = pcall(function()
-        E.ROTATIONS[E.BEST] = E.PlaystyleRotation(prev)
-        return E.Rotation(E.BEST, st, E.Talents(input.talents, set.rules, set.overrides), set)
-      end)
-      E.ROTATIONS[E.BEST] = saved
-      if okp and res and res.ehps * BEST_MARGIN >= r.result.ehps then def = prev end
-    end
-    bestCache = { key = key, shape = shape, def = def }
-  end
-  return bestCache.def
-end
-
--- The background search: one at a time, for the newest stats; it runs E.BuildPlaystyle a few
--- model runs a frame (its yield), only out of a fight, and when the answer is a different
--- playstyle the state is built again with it.
-do
-  local job, frame
-  local function stop() job = nil; if frame then frame:Hide() end end
-  local function step()
-    if not job then return stop() end
-    if ns.Fighting and ns.Fighting() then return end
-    local ok, r = coroutine.resume(job.co)
-    if not ok then ns.LogError("best", r); return stop() end
-    if coroutine.status(job.co) ~= "dead" then return end
-    local j = job
-    stop()
-    local before = bestCache.def
-    ns.BestFound(j.key, j.shape, j.st, j.input, r)
-    if fingerprint(before and before.steps) ~= fingerprint(bestCache.def and bestCache.def.steps) then ns.MarkDirty() end
-  end
-  ns.bestJob = {
-    Start = function(key, shape, st, input)
-      if job and job.key == key then return end
-      if not (CreateFrame and coroutine) then return end
-      local use = {}
-      for _, k in ipairs(E.BUILD_SPELLS) do use[k] = true end
-      st, input = E.copy(st), E.copy(input)
-      job = { key = key, shape = shape, st = st, input = input,
-              co = coroutine.create(function() return E.BuildPlaystyle(use, st, input, coroutine.yield) end) }
-      if not frame then
-        frame = CreateFrame("Frame")
-        frame:SetScript("OnUpdate", function() local okS, err = pcall(step); if not okS then ns.LogError("best", err); stop() end end)
-      end
-      frame:Show()
-    end,
-    Running = function() return job ~= nil end,
-    Step = step,   -- tests
-  }
-end
-ns.BestPlaystyleCache = function() return bestCache end   -- tests
-local guardCache = {}   -- Best against the built-ins with your stats now (Rebuild)
-
--- Best against the built-ins: mine (Best's result), each built-in's, the one that heals most.
--- pause: called between the runs (the background check below).
-local function guardRun(st, tw, set, best, rot, pause)
-  local was = E.ROTATIONS[E.BEST]
-  E.ROTATIONS[E.BEST] = rot
-  local okM, mine = pcall(E.Rotation, E.BEST, st, tw, set)
-  E.ROTATIONS[E.BEST] = was
-  if not okM then error(mine, 0) end
-  if not mine then return nil end
-  local results = E.BuiltinResults(st, tw, set, nil, pause)
-  local hps = {}
-  for k, r in pairs(results) do hps[k] = r.ehps end
-  return { hps = hps, top = E.BestOverBuiltins({ def = best, res = mine }, results, set.adaptive and 0.002 or nil) }
-end
-
--- The same check in the background, when only your stats changed (20 Dec 2026: it was most of a
--- rebuild): the state keeps the playstyle it had, the check runs a built-in a frame after the
--- Best search, never in a fight, and the state is built again when another playstyle wins.
-do
-  local job, frame
-  local function stop() job = nil; if frame then frame:Hide() end end
-  local function step()
-    if not job then return stop() end
-    if (ns.Fighting and ns.Fighting()) or ns.bestJob.Running() then return end
-    local ok, r = coroutine.resume(job.co)
-    if not ok then ns.LogError("best", r); return stop() end
-    if coroutine.status(job.co) ~= "dead" then return end
-    local j = job
-    stop()
-    -- (the Best search found another playstyle meanwhile: the rebuild after it checks again)
-    if not r or fingerprint(bestCache.def and bestCache.def.steps) ~= j.steps then return end
-    local was = guardCache.top and guardCache.top.builtin or false
-    guardCache = { best = bestCache.key, st = j.stKey, shape = j.shape, hps = r.hps, top = r.top }
-    if (r.top.builtin or false) ~= was then
-      ns.MarkDirty()
-    elseif state and state.guardKey == j.stKey then
-      state.menuHPS = r.hps   -- the same one won: the menu's numbers follow
-    end
-  end
-  ns.guardJob = {
-    Start = function(stKey, shape, st, tw, set, best, rot)
-      local steps = fingerprint(bestCache.def and bestCache.def.steps)
-      if job and job.stKey == stKey and job.steps == steps then return true end
-      if not (CreateFrame and coroutine) then return false end
-      st, tw, set = E.copy(st), E.copy(tw), E.copy(set)
-      job = { stKey = stKey, shape = shape, steps = steps,
-              co = coroutine.create(function() return guardRun(st, tw, set, best, rot, coroutine.yield) end) }
-      if not frame then
-        frame = CreateFrame("Frame")
-        frame:SetScript("OnUpdate", function() local okS, err = pcall(step); if not okS then ns.LogError("best", err); stop() end end)
-      end
-      frame:Show()
-      return true
-    end,
-    Running = function() return job ~= nil end,
-    Stop = stop,
-    Step = step,   -- tests
-  }
-end
 
 local function Rebuild(light)
   local db = ns.db
   local input, st, info = G.BuildInput(db)
   -- only buffs changed since the last rebuild: nothing to work out again when what goes in is the same
-  local buildKey = fingerprint(input) .. "|" .. statsKey(st) .. "|" .. fingerprint(db.overrides) .. "|" .. tostring(db.rotation)
+  local buildKey = fingerprint(input) .. "|" .. statsKey(st) .. "|" .. fingerprint(db.overrides)
   if light and state and state.buildKey == buildKey and not st.invalid and not state.st.invalid then
     dirty = false
     return
   end
   if E.ClearRunCache then E.ClearRunCache() end   -- the spells' figures can change below
-  -- the plan is off while the model doesn't offer it (Models/Priest.lua E.ADAPTIVE), saved or not
-  if not E.ADAPTIVE then input.settings.adaptive = nil; if db.settings then db.settings.adaptive = nil end end
   local t = E.Talents(input.talents)
   -- Take every known rank's cost, cast time and base heal from the game
   -- (Models/Priest.lua ApplyClientData). clientSeen: this session's first readings,
@@ -317,7 +144,7 @@ local function Rebuild(light)
   ns.clientSeen = ns.clientSeen or {}
   info.client = E.ApplyClientData(st.invalid and {} or spells, st, t, input.settings, ns.clientSeen, GetTime and GetTime())
   -- a Mender's Potion active now: the tooltips above had its healing in them (as
-  -- they should); the fight counts potions over the whole fight, so it comes out
+  -- they should); your own stats are without it, so it comes out
   if (st.potionBuff or 0) > 0 then st.healing = math.max(0, st.healing - st.potionBuff) end
   -- Insight's buff up now: the same, its doubled spirit comes out (counted on average below)
   if st.insightBuff then
@@ -343,16 +170,6 @@ local function Rebuild(light)
     if #names > 0 then
       info.how.itemBuffs = "Buffs from your items active: " .. table.concat(names, ", ") ..
         " - taken out (counted over the fight)"
-    end
-  end
-  -- an Alchemist's Stone you wear: your potions give that share more mana in the fight
-  -- (E.PotionPlan), so its average (GS.Effects' MP5) isn't added with the effects below
-  for _, w in ipairs(worn) do
-    for _, f in ipairs(w.it.fx) do
-      if f.potion then
-        st.potionBonus = math.max(st.potionBonus or 0, f.potion)
-        info.how.potionBonus = string.format("%s: your potions give %d%% more mana in the fight", w.it.name, st.potionBonus * 100 + 0.5)
-      end
     end
   end
   -- a reading held back as a buff's: look again once a buff would be over, so a
@@ -392,31 +209,17 @@ local function Rebuild(light)
     t = E.Talents(input.talents, nil, db.overrides)
     st = E.ApplyStatOverrides(st, db.overrides)
   end
-  -- the playstyle Holy Math counts with: one of the built-ins you chose on the Stats
-  -- tab, else the best for you (Renew filler while your stats can't be read)
-  -- (the plan: the one found last time with your stats as they were, the same talents and settings,
-  -- until what you wear is in your stats below; found again then, so one search a change, not two)
-  local planKey = input.settings.adaptive and (fingerprint(input.talents) .. "|" .. tostring(st.level) .. "|" .. fingerprint(input.settings))
-  local best
-  if planKey and lastPlan.key == planKey and not st.invalid then best = lastPlan.def
-  else best = (not st.invalid) and bestPlaystyle(st, input) or nil end
-  if best then E.ROTATIONS[E.BEST] = E.PlaystyleRotation(best) end
-  local chosen = db.rotation and E.BUILTIN_ROTATIONS[db.rotation]
-  local rot
-  if chosen and not chosen.sheetOnly and not (chosen.requires and (t[chosen.requires] or 0) <= 0) then
-    rot = db.rotation
-  else
-    rot = best and E.BEST or E.DEFAULT_ROTATION
-  end
-  -- What you wear that the game's stats leave out, counted on average over your fight like
+  -- what gear is worth to your spec, and the casts its raids have (Models/RaidValues.lua)
+  local RV = ns.RaidValues
+  local raid = RV.For(E, input, info.talentsByName)
+  local casts = not st.invalid and RV.Casts(E, st, t, input.settings, raid) or nil
+  -- What you wear that the game's stats leave out, counted on average over a raid fight like
   -- the item tooltips count it, in your stats like the rest of your gear: your items' use
   -- and proc effects (Dormant Heart, Serenity Field...), then Insight and Revelation on your
   -- weapon (as the item tooltips' enchant rows count them). Insight comes after the items, so it doubles
   -- their spirit too. st.wornProc: each enchant's part, which CR.EnchantChange takes off.
   if not st.invalid then
     local ok, err = pcall(function()
-      local base = E.Rotation(rot, st, t, input.settings)
-      if not base then return end
       local added = {}   -- st.wornAdded: what all this added, for the notes beside your stats
       local function add(stat, n)
         for k, v in pairs(E.StatDelta(input, stat)) do
@@ -428,16 +231,12 @@ local function Rebuild(light)
       local copied = false
       local function own() if not copied then st, copied = E.copy(st), true end end
       local fx, heal, names = {}, 0, {}
-      -- the fight without its potions: a potion bonus is in them already (st.potionBonus above),
-      -- so an Alchemist's Stone adds nothing more here, and is left out of the list
-      local fxFight = {}
-      for k, v in pairs(base) do fxFight[k] = v end
-      fxFight.potions = nil
+      -- (an Alchemist's Stone, more mana from potions, isn't a stat of yours: only its tooltip counts it)
       for _, w in ipairs(worn) do
         local only = true
         for _, f in ipairs(w.it.fx) do if not f.potion then only = false end end
         local a, h
-        if not only then a, h = ns.GearEffects(w.link, input.settings, fxFight) end
+        if not only then a, h = ns.GearEffects(w.link, casts) end
         if a then
           for k, v in pairs(a) do fx[k] = (fx[k] or 0) + v end
           heal = heal + (h or 0)
@@ -453,14 +252,11 @@ local function Rebuild(light)
           if (fx[k] or 0) > 0.05 then parts[#parts + 1] = string.format("+%.1f %s", fx[k], k == "crit" and "% crit" or k) end
         end
         info.how.worn = string.format("Your items' effects (%s), on average: %s", table.concat(names, ", "),
-          #parts > 0 and table.concat(parts, ", ") or "nothing for your playstyle")
-        if heal > 0.05 then
-          info.how.worn = info.how.worn .. string.format("; their heals (%.1f HPS) aren't in your HPS", heal)
-        end
+          #parts > 0 and table.concat(parts, ", ") or "no stats")
       end
       -- your set's mana proc (Vestments of the Devout 5, Virtuous 4: 5% a cast, 200 mana): the game's
-      -- regen numbers never have it in them. As MP5 at your casts a second, as the item tooltips and the
-      -- Gear tab count it (Sudden Insight in the maintainer's raid log, 17 Dec 2026: 68 procs in 1,433 casts).
+      -- regen numbers never have it in them. As MP5 at the raid's casts a second, as the item tooltips
+      -- count it (Sudden Insight in the maintainer's raid log, 17 Dec 2026: 68 procs in 1,433 casts).
       local D = ns.GearData
       if D and D.sets and ns.WornSetCounts then
         local proc = 0
@@ -468,24 +264,23 @@ local function Rebuild(light)
           for pieces, b in pairs(D.sets[id] or {}) do if n >= pieces and b.proc then proc = proc + b.proc end end
         end
         if proc > 0 then
-          local casts = (base.fiveSecondCasts or 0) + (base.innerFocus and base.innerFocus.casts or 0)
-          -- Penance doesn't roll it (1 proc in 394 Penances, 17 Dec log)
-          for _, s in ipairs(base.steps or {}) do if s.key ~= "PENANCE" then casts = casts + s.casts end end
-          local fl = math.max(1, input.settings.fightLength or 1)
-          local mp5 = 0.05 * proc * casts / fl * 5
+          -- (every spell rolls it at 5%, Penance too: 1,849 procs in 36,636 Penances in raid logs, Dec 2026)
+          local n = 0
+          for _, s in ipairs(casts.steps) do n = n + s.casts end
+          local mp5 = 0.05 * proc * n / casts.fl * 5
           if mp5 > 0 then
             own()
             add("mp5", mp5)
             st.setProcMp5 = mp5
-            info.how.setProc = string.format("Your set's mana proc (5%% of casts: %d mana), at %.2f casts a second: +%.1f MP5",
-              proc, casts / fl, mp5)
+            info.how.setProc = string.format("Your set's mana proc (5%% of casts: %d mana), at raid logs' %.2f casts a second: +%.1f MP5",
+              proc, n / casts.fl, mp5)
           end
         end
       end
       local enchant = G.WeaponEnchant()
       local CR = ns.ConsumableRank
       if CR and enchant == G.INSIGHT_ENCHANT then
-        local a, share = CR.ProcStats(E, { st = st, input = input }, "insight", base)
+        local a, share = CR.ProcStats(E, { st = st, input = input }, "insight", casts)
         if (a.spirit or 0) > 0 then
           own()
           add("spirit", a.spirit)
@@ -497,7 +292,7 @@ local function Rebuild(light)
             share * 100, st.insightSpirit)
         end
       elseif CR and enchant == G.REVELATION_ENCHANT then
-        local a = CR.ProcStats(E, { st = st, input = input }, "revelation", base)
+        local a = CR.ProcStats(E, { st = st, input = input }, "revelation", casts)
         if (a.crit or 0) > 0 then
           own()
           add("crit", a.crit)
@@ -514,87 +309,15 @@ local function Rebuild(light)
       st.orig = orig
     end
   end
-  -- the plan (settings.adaptive): "Best for you" again with your stats as they are now, what you wear
-  -- in them (the blocks it keeps are those its fights use: with other stats they can be others)
-  if best and not st.invalid and input.settings.adaptive then
-    local again = bestPlaystyle(st, input)
-    if again then best = again; E.ROTATIONS[E.BEST] = E.PlaystyleRotation(best) end
-    lastPlan = { key = planKey, def = again }
-  end
-  -- "Best for you" against the built-ins with your stats now: the search ran on your stats
-  -- before what you wear was added, and is kept until your talents or settings change, so
-  -- a built-in can come out ahead; then Best is that one. menuHPS: what each built-in heals,
-  -- for the "Counts you as" menu (Options.lua). Run again only when your stats or the
-  -- search's result change (a buff that changes nothing doesn't).
-  local menuHPS, guardKey
-  -- (with another playstyle picked too: the menu shows what Best heals beside the built-ins)
-  if best and not st.invalid and E.BuiltinResults then
-    local parts = {}
-    for k, v in pairs(st) do if type(v) ~= "table" then parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end end
-    table.sort(parts)
-    local stKey = table.concat(parts, ",")
-    guardKey = stKey
-    if guardCache.best ~= bestCache.key or guardCache.st ~= stKey then
-      local set = input.settings
-      local tw = E.Talents(input.talents, set.rules, set.overrides)
-      local O = ns.Options
-      local shown = O and O.frame and O.frame:IsShown()
-      -- only your stats changed since the last check, and the window (whose menu shows what each
-      -- built-in heals) is closed: the playstyle that won stays, checked again in the background
-      local later = guardCache.top and bestCache.shape and guardCache.shape == bestCache.shape and not shown
-        and ns.guardJob.Start(stKey, bestCache.shape, st, tw, set, best, E.ROTATIONS[E.BEST])
-      if not later then
-        ns.guardJob.Stop()
-        local ok, res = pcall(guardRun, st, tw, set, best, E.ROTATIONS[E.BEST])
-        if not ok then
-          ns.LogError("best", res)
-          guardCache = {}
-        elseif res then
-          guardCache = { best = bestCache.key, st = stKey, shape = bestCache.shape, hps = res.hps, top = res.top }
-        end
-      end
-    end
-    if guardCache.top and guardCache.top.builtin then
-      best = guardCache.top.def
-      E.ROTATIONS[E.BEST] = E.PlaystyleRotation(best)
-    end
-    menuHPS = guardCache.hps
-  end
-  -- What's dear is worked out only when something asks for it (Casper, 19 Dec 2026: "do it when we
-  -- actually need the data"; one rebuild with all of it was too long for the game in a raid), each once:
-  -- base, your playstyle's result (item and spell tooltips, the action bars, the bag arrows: one run),
-  -- weights (the window, /hm show: some twenty runs) and the spell table (the Math tab).
-  state = { buildKey = buildKey, input = input, st = st, gameSt = gameSt, t = t, info = info, rotation = rot, best = best,
-            menuHPS = menuHPS, guardKey = guardKey, time = time() }
+  -- values: what 1 of each stat on gear is worth to you, in healing power (nil while your stats
+  -- can't be read). The spell table (the Math tab) is worked out when something asks for it.
+  state = { buildKey = buildKey, input = input, st = st, gameSt = gameSt, t = t, info = info, raid = raid, casts = casts,
+            values = not st.invalid and RV.Values(E, input, raid) or nil, time = time() }
   local S = state
-  local bestRot = E.ROTATIONS[E.BEST]
-  -- with this state's "Best for you", whatever was built since
-  local function withBest(fn, ...)
-    local was = E.ROTATIONS[E.BEST]
-    E.ROTATIONS[E.BEST] = bestRot or was
-    local ok, res = ns.Whole(fn, ...)
-    E.ROTATIONS[E.BEST] = was
-    return ok, res
-  end
   local lazy = {
-    base = function()
-      if st.invalid then return nil end
-      local w = rawget(S, "weights")
-      if w then return w.base end
-      local set = input.settings
-      local ok, res = withBest(E.Rotation, rot, st, E.Talents(input.talents, set.rules, set.overrides), set)
-      if ok then return res end
-      ns.LogError("weights", res)
-    end,
-    weights = function()
-      if st.invalid then return nil end
-      local ok, res = withBest(E.Weights, rot, st, input, nil, rawget(S, "base"))
-      if ok then return res end
-      ns.LogError("weights", res)
-    end,
     spells = function()
       if st.invalid then return nil end
-      local ok, res = ns.Whole(E.SpellTable, st, t, input.settings)
+      local ok, res = pcall(E.SpellTable, st, t, input.settings)
       if ok then return res end
       ns.LogError("spellTable", res)
     end,
@@ -640,7 +363,7 @@ function ns.State(force)
     lastTry, lastBuild = now, now
     local light = auraOnly and not force and not stale
     auraOnly = false
-    local ok, err = ns.Whole(Rebuild, light)
+    local ok, err = pcall(Rebuild, light)
     if not ok then
       ns.LogError("rebuild", err)
       if not ns.reportedError then ns.reportedError = true; say("could not read your stats (%s). /hm dump saves details.", tostring(err)) end
@@ -675,8 +398,8 @@ end
 function ns.StateNow() return state end
 
 ---------------------------------------------------------------------------
--- Profiles: named sets of your settings (the fight, overheal per spell, the Math
--- tab's other settings), to swap between and compare.
+-- Profiles: named sets of your settings (overheal per spell and the Math
+-- tab's other settings), to swap between.
 -- db.profiles[name] = { settings = {...} }; db.profile = the
 -- loaded one, which every change is saved into (P.Sync). None loaded: your
 -- settings are just your settings, as before profiles. Not in a profile: the values you typed over the
@@ -695,8 +418,6 @@ local function deepEqual(a, b)
 end
 
 local function current() return { settings = E.copy(ns.db.settings) } end
-local hpsCache = { state = nil }
-local function forget() hpsCache = { state = nil } end
 
 -- "  Raid  " -> "Raid"; nil when empty or too long.
 function P.CleanName(name)
@@ -745,7 +466,6 @@ function P.Save(name)
   ns.db.profiles = ns.db.profiles or {}
   ns.db.profiles[name] = current()
   ns.db.profile = name
-  forget()
   return name
 end
 
@@ -772,7 +492,6 @@ function P.Rename(old, new)
   ns.db.profiles[old] = nil
   ns.db.profiles[new] = p
   if ns.db.profile == old then ns.db.profile = new end
-  forget()
   return true
 end
 
@@ -780,44 +499,16 @@ function P.Delete(name)
   if not P.Exists(name) then return false end
   ns.db.profiles[name] = nil
   if ns.db.profile == name then ns.db.profile = nil end
-  forget()
   return true
-end
-
--- What a profile heals per second (after overheal) with your gear, buffs and
--- talents now, without loading it: the model run with its settings.
-function P.HPS(name)
-  local p = (ns.db.profiles or {})[name]
-  local S = ns.State()
-  if not (p and S and S.weights) then return nil end
-  if hpsCache.state ~= S then hpsCache = { state = S } end
-  if hpsCache[name] == nil then
-    local set = E.copy(S.input.settings)          -- has your known ranks, rules and typed values
-    for k, v in pairs(p.settings or {}) do set[k] = E.copy(v) end
-    -- with the best playstyle for those settings, as loading it would give
-    local use = {}
-    for _, k in ipairs(E.BUILD_SPELLS) do use[k] = true end
-    local input = {}
-    for k, v in pairs(S.input) do input[k] = v end
-    input.settings = set
-    local ok, res = pcall(E.BuildPlaystyle, use, S.st, input)
-    hpsCache[name] = (ok and res and res.result and res.result.ehps) or false
-  end
-  return hpsCache[name] or nil
 end
 
 -- How a profile differs from your current settings, one line each:
 -- "Prayer of Mending bounces: 1 (now 3)".
+-- (only settings that still change something: LABELS has one for each)
 local LABELS = {
-  fightLength = { "Fight length", "sec" }, pomHits = { "Prayer of Mending bounces" },
-  groupHits = { "People reached by group heals" },
-  manaTidesInGroup = { "Mana Tide totems" },
-  activeShare = { "Time with something to heal", "pct0" }, blessingOfWisdom = { "Blessing of Wisdom on you", "onoff" },
-  manaSpring = { "Mana Spring Totem", "onoff" }, innervate = { "Innervate on you", "onoff" },
-  includeInspiration = { "Count Inspiration", "onoff" }, imperfectPlay = { "Downtime used", "pct0" },
-  litanyAlternation = { "Litany of Light, on its own", "pct0" },
-  raidStats = { "Value gear with raid buffs", "onoff" }, statMix = { "Value stats over a mix of fights", "onoff" },
-  raidSize = { "Raid size" },
+  pomHits = { "Prayer of Mending bounces", "num2" }, pohHits = { "People reached by Prayer of Healing", "num2" },
+  novaHits = { "People reached by Holy Nova", "num2" },
+  litanyAlternation = { "Litany of Light, on its own", "pct0" }, raidStats = { "Value gear with raid buffs", "onoff" },
 }
 -- the class's own settings (Models/PaladinMath.lua E.SETTING_LABELS)
 local function label(k)
@@ -828,18 +519,6 @@ local function show(v, unit)
   if unit and E.MathFormat and type(v) == "number" then return E.MathFormat(unit, v) end
   return tostring(v)
 end
--- "Major Mender's Potion x1, Major Mana Potion (all)" / "none".
-function P.PotionText(list)
-  local parts = {}
-  for _, e in ipairs(type(list) == "table" and list or {}) do
-    local def = E.POTION_BY_KEY and E.POTION_BY_KEY[e.key]
-    if def and (e.n or 0) > 0 then
-      parts[#parts + 1] = def.name .. ((e.n or 0) >= E.POTION_ALL and " (all)" or (" x" .. e.n))
-    end
-  end
-  return #parts > 0 and table.concat(parts, ", ") or "none"
-end
-
 function P.Diff(name)
   local p = (ns.db.profiles or {})[name]
   if not p then return {} end
@@ -858,11 +537,8 @@ function P.Diff(name)
         local def = E.SPELLS and E.SPELLS[s]
         line("Overheal, " .. (def and def.name or s), a[s], b[s], "pct0")
       end
-    elseif k == "potions" and not deepEqual(a, b) then
-      out[#out + 1] = string.format("Potions: %s (now %s)", P.PotionText(a), P.PotionText(b))
-    elseif not deepEqual(a, b) and type(a) ~= "table" then
-      local l = label(k)
-      line(l and l[1] or k, a, b, l and l[2])
+    elseif label(k) and not deepEqual(a, b) then
+      line(label(k)[1], a, b, label(k)[2])
     end
   end
   return out
@@ -874,8 +550,8 @@ end
 local function Summary()
   local S = ns.State(true)
   if not S then return say("no data yet.") end
-  local st, set = S.st, S.input.settings
-  say("%s, %d s fight  (spell data: %s)", E.ROTATIONS[S.rotation].name, set.fightLength, E.DATA.source)
+  local st = S.st
+  say("%s  (spell data: %s)", S.raid.name, E.DATA.source)
   print(string.format("  Your stats: healing %.0f, int %.0f, spirit %.0f, crit %.1f%%, MP5 %.0f, mana %.0f, regen %.0f/%.0f per 5 s (out of / in combat)",
     st.healing, st.int, st.spirit, st.crit * 100, st.mp5, st.manaPool, st.oocRegen, st.combatRegen))
   local note = E.WornNote and E.WornNote(S)
@@ -896,13 +572,10 @@ local function Summary()
     print(string.format("  |cff66bbff%d value(s) typed by you on the Math tab are in these numbers|r (/hm reset puts back the game's)", mine))
   end
   if st.invalid then return print("  Not showing any numbers: a required stat could not be read. /hm dump, then /reload, saves details.") end
-  local w = S.weights
-  if not w then return print("  No model at your level yet: the rotation's filler spell isn't known.") end
-  print(string.format("  Model: %.0f healing per second raw, %.0f after overheal", w.base.hps, w.base.ehps))
-  local h = w.healing ~= 0 and w.healing or 1
-  print(string.format("  Stat values (healing power = 1.00): intellect %.2f, spirit %.2f, MP5 %.2f, 1%% crit %.1f, 1%% haste %.1f",
-    w.int / h, w.spirit / h, w.mp5 / h, w.crit / h, w.haste / h))
-  print(string.format("  (+1 healing power = +%.2f healing per second after overheal)", w.healing))
+  local v = S.values
+  print(string.format("  What a stat on gear is worth to you (healing power = 1.00): intellect %.2f, spirit %.2f, MP5 %.2f, 1%% crit %.1f, 1%% haste %.1f",
+    v.int, v.spirit, v.mp5, v.crit, v.haste))
+  print(string.format("  As healers of your spec really played in %s raid boss kills on Warcraft Logs, with your talents and buffs.", ns.RaidValues.KILLS))
 end
 
 local function Check()
@@ -917,7 +590,6 @@ local function Check()
   if S.info.how.raidStats then print("  " .. S.info.how.raidStats) end
   if S.info.how.insight then print("  " .. S.info.how.insight) end
   if S.info.how.itemBuffs then print("  " .. S.info.how.itemBuffs) end
-  if S.info.how.potionBonus then print("  " .. S.info.how.potionBonus) end
   if S.info.how.worn then print("  " .. S.info.how.worn) end
   if S.info.how.setProc then print("  " .. S.info.how.setProc) end
   if S.info.how.revelation then print("  " .. S.info.how.revelation) end
@@ -1108,11 +780,7 @@ local function Dump()
     if not S then return end
     d.model = { st = S.st, how = S.info.how, talents = S.input.talents, known = S.input.settings.known,
                 overrides = ns.db.overrides, gameSt = S.gameSt ~= S.st and S.gameSt or nil,
-                rotation = S.rotation, hps = S.weights and S.weights.base.hps, ehps = S.weights and S.weights.base.ehps }
-    if S.weights then
-      d.model.weights = {}
-      for _, k in ipairs(E.WEIGHT_STATS) do d.model.weights[k] = S.weights[k] end
-    end
+                spec = S.raid.name, values = S.values }
   end)
   section("client", function() d.client = S and S.info.client end)
   d.errors, d.counts = ns.errors, ns.counts
@@ -1152,30 +820,25 @@ local function Set(args)
   local db = ns.db
   local what, a, b = args:match("^(%S+)%s*(%S*)%s*(%S*)")
   what = what and what:lower()
-  if what == "fight" and tonumber(a) then db.settings.fightLength = tonumber(a)
-  elseif what == "oh" and E.OVERHEAL_ALIASES[a:lower()] and tonumber(b) then
+  if what == "oh" and E.OVERHEAL_ALIASES[a:lower()] and tonumber(b) then
     db.settings.overheal[E.OVERHEAL_ALIASES[a:lower()]] = tonumber(b) / (tonumber(b) > 1 and 100 or 1)
   elseif what == "pomhits" and tonumber(a) then db.settings.pomHits = tonumber(a)
-  elseif what == "group" and tonumber(a) and tonumber(a) >= 1 and tonumber(a) <= 5 then
-    db.settings.groupHits = math.floor(tonumber(a))
-  elseif what == "tides" and tonumber(a) then db.settings.manaTidesInGroup = tonumber(a)
-  elseif what == "pots" then   -- on: Major Mana Potions as often as they fit; off: no potions
-    db.settings.potions = (a == "on") and { { key = "majorMana", n = E.POTION_ALL } } or {}
-  elseif what == "inspiration" then db.settings.includeInspiration = (a == "on")
+  elseif what == "group" and tonumber(a) and tonumber(a) >= 1 and tonumber(a) <= 5 and db.settings.pohHits ~= nil then
+    db.settings.pohHits, db.settings.novaHits = tonumber(a), tonumber(a)
   elseif what == "oath" and tonumber(a) and db.settings.oathShare ~= nil then
     local v = tonumber(a)
     db.settings.oathShare = math.max(0, math.min(1, v > 1 and v / 100 or v))
   elseif what == "vigil" and tonumber(a) and tonumber(a) >= 1 and tonumber(a) <= 5 and db.settings.vigilHits ~= nil then
-    db.settings.vigilHits = math.floor(tonumber(a))
+    db.settings.vigilHits = tonumber(a)
   else
     local ohs = {}
     for k in pairs(E.OVERHEAL_ALIASES) do ohs[#ohs + 1] = k end
     table.sort(ohs)
     if db.settings.oathShare ~= nil then
-      say("set fight <seconds> | oh <%s> <percent> | oath <percent on your Oath's target> | vigil <1-5> | tides <n> | pots on|off",
+      say("set oh <%s> <percent> | oath <percent on your Oath's target> | vigil <1-5>",
         table.concat(ohs, "|"))
     else
-      say("set fight <seconds> | oh <%s> <percent> | pomhits <n> | group <1-5> | tides <n> | pots on|off | inspiration on|off",
+      say("set oh <%s> <percent> | pomhits <n> | group <1-5>",
         table.concat(ohs, "|"))
     end
     return
@@ -1220,8 +883,7 @@ SlashCmdList.HOLYMATH = function(msg)
       if #names == 0 then return say("no profiles yet. Save one from the bottom of the Stats tab (/hm).") end
       local parts = {}
       for _, n in ipairs(names) do
-        local h = P.HPS(n)
-        parts[#parts + 1] = n .. (h and string.format(" (%.0f HPS)", h) or "") .. (n == P.Loaded() and " - loaded" or "")
+        parts[#parts + 1] = n .. (n == P.Loaded() and " - loaded" or "")
       end
       say("profiles: %s. /hm profile <name> loads one.", table.concat(parts, ", "))
     end

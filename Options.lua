@@ -2,15 +2,16 @@
      A small window for /hm, built from Blizzard's own UI pieces so it looks like
      the default UI:
        window      PortraitFrameTemplate (title bar, portrait, close button)
-       numbers     MinimalSliderWithSteppersTemplate (the slider from the game's options panel)
+       numbers     a box between the game's page arrows (Your spells)
        on/off      UICheckButtonTemplate
        dropdowns   WowStyle1DropdownTemplate (the game's dropdown: profiles). Chosen by
                    the user knowing it once tainted the Group Finder's menu
                    (ADDON_ACTION_BLOCKED on Search(), 20 Nov 2026).
        button      UIPanelButtonTemplate (Defaults, bottom left, as in the game's options)
-     Tabs: Stats (the result and what each stat is worth; key "settings"), Math (Your spells, then
-     the sheet), Options (every setting: the playstyle, your fight, tooltips, action bars). No playstyle to choose: Holy Math counts the best one for you
-     (Core.lua); the Stats tab says which.
+     Tabs: Stats (what each stat is worth to your spec in raids, from Models/RaidValues.lua, and
+     the settings your spell numbers use; key "settings"), Math (Your spells, then the sheet),
+     Options (tooltips, action bars). Nothing to choose for gear: it comes from raid logs and
+     your talents.
      Profiles: a dropdown at the top right, on both tabs (ProfileControls).
        typing      InputBoxTemplate (the Math tab's cells)
      Each was checked against addons that already use it on this client (BugSack,
@@ -20,8 +21,8 @@
      The Math tab is a sheet of Models/PriestMath.lua's lines: how each number is
      worked out and where it comes from. Boxed values can be typed over: your own
      value is then used everywhere until you put it back (a line at the bottom of
-     every tab says so), and settings typed there (overheal per spell, fight
-     length) are the same settings the Stats tab has.
+     every tab says so), and the settings your spell numbers use (overheal per
+     spell, bounces, people reached) are typed there too; the Stats tab is only about gear.
 
      Every setting explains itself on hover. Everything recalculates by itself
      (settings, gear, buffs, talents), so there is no Recalculate button. Spell
@@ -47,9 +48,9 @@ local WIDTH = RIGHT + COL_W + MARGIN
 -- some of its tabs): its formulas need the room.
 local MATH_WIDTH = 880
 local HEIGHT = 560
-local SETTINGS_HEIGHT = 552       -- the Stats tab: Playstyle, the result, the table, the line under it, your fight
+local SETTINGS_HEIGHT = 324       -- the Stats tab: your spec, the two tables, the line under them
 local OPTIONS_HEIGHT = 370        -- the Options tab: tooltips, items, minimap, action bars, Defaults
-local TOP, ROW, ROW_H = -66, 30, 28
+local TOP, ROW_H = -66, 28
 
 local function db() return ns.db end
 
@@ -125,56 +126,6 @@ local function Button(parent, text, w, h, onClick)
   return b
 end
 
-local function snap(v, lo, step)
-  v = lo + math.floor((v - lo) / step + 0.5) * step
-  return math.floor(v * 1000 + 0.5) / 1000
-end
-
--- label  <=====o=====>  value      (the game's options slider)
-local function Slider(parent, id, x, y, label, help, get, set, lo, hi, step, fmt)
-  RowLabel(parent, label, x, y, nil, help)
-  local title = label:gsub("\n", " ")
-  local Mixin = MinimalSliderWithSteppersMixin
-  local s = Mixin and Mixin.Label and Mixin.Event and try("Frame", parent, "MinimalSliderWithSteppersTemplate")
-  if s and s.Init and s.RegisterCallback then
-    local ok = pcall(function()
-      s:SetPoint("TOPLEFT", x + LABEL_W, y)
-      s:SetWidth(SLIDER_W)
-      s:SetHeight(ROW_H)
-      if s.Slider and s.Slider.SetObeyStepOnDrag then s.Slider:SetObeyStepOnDrag(true) end
-      s:Init(get(), lo, hi, math.floor((hi - lo) / step + 0.5),
-        { [Mixin.Label.Right] = function(v) return fmt(snap(v, lo, step)) end })
-      s:RegisterCallback(Mixin.Event.OnValueChanged, function(_, v)
-        if O.filling then return end
-        v = snap(v, lo, step)
-        if v ~= get() then set(v); O.Changed() end
-      end, s)
-    end)
-    if ok then
-      Tip(s.Slider, title, help)
-      O.controls[id] = s
-      O.rows[#O.rows + 1] = function()
-        O.filling = true
-        if s.SetValue then s:SetValue(get()) elseif s.Slider then s.Slider:SetValue(get()) end
-        O.filling = false
-      end
-      return
-    end
-    s:Hide()
-  end
-  -- fallback: [-] value [+]
-  local minus = Button(parent, "-", 22, 20, function() set(math.max(lo, snap(get() - step, lo, step))); O.Changed() end)
-  minus:SetPoint("LEFT", parent, "TOPLEFT", x + LABEL_W, y - ROW_H / 2)
-  local value = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  value:SetPoint("LEFT", minus, "RIGHT", 4, 0)
-  value:SetWidth(50)
-  local plus = Button(parent, "+", 22, 20, function() set(math.min(hi, snap(get() + step, lo, step))); O.Changed() end)
-  plus:SetPoint("LEFT", value, "RIGHT", 4, 0)
-  Tip(minus, title, help); Tip(plus, title, help)
-  O.controls[id .. "-"], O.controls[id .. "+"], O.controls[id] = minus, plus, value
-  O.rows[#O.rows + 1] = function() value:SetText(fmt(get())) end
-end
-
 -- [x] label    (the game's checkbox)
 local function Check(parent, id, x, y, label, help, get, set)
   local c = try("CheckButton", parent, "UICheckButtonTemplate")
@@ -200,144 +151,6 @@ local function Check(parent, id, x, y, label, help, get, set)
     local t = get() and "|cff40ff40On|r" or "|cff9d9d9dOff|r"
     if b.label then b.label:SetText(t) else b:SetText(t) end
   end
-end
-
--- A playstyle in words: "Prayer of Mending on cooldown on the tank", "Keep Renew up
--- on the tank", "Renew (rank 6) the rest of the time".
-function O.PlaystyleLine(d)
-  local name = E.StepSpellName(d.spell)
-  if type(d.rank) == "number" then name = name .. " (rank " .. d.rank .. ")" end
-  local tank = d.tank and " on the tank" or ""
-  if d.how == "fill" then return name .. tank .. " the rest of the time" end
-  if d.how == "up" then return "Keep " .. name .. " up" .. tank end
-  if d.how == "cd" then return name .. " on cooldown" .. tank end
-  if d.how == "pm" then
-    return name .. tank .. " " .. (d.n == 1 and "once a minute" or d.n == 2 and "twice a minute" or (d.n .. " times a minute"))
-  end
-  return name .. " " .. E.HowText(d) .. tank
-end
-
--- Playstyle (the old "Counts you as"): the playstyle Holy Math counts your healing with, in words on hover.
-local function countsHelp()
-  local S = ns.State and ns.State()
-  local r = S and E.ROTATIONS[S.rotation]
-  local def = S and (S.rotation == E.BEST and S.best or (r and E.PlaystyleFromRotation(r)))
-  local lines = { "The playstyle Holy Math counts your healing with. \"Best for you\" (the default) is the best way " ..
-    "to use the spells you know, with your gear, talents and the settings here; or pick a built-in. Now:", "" }
-  for _, d in ipairs(def and def.steps or {}) do lines[#lines + 1] = "|cffffffff" .. O.PlaystyleLine(d) .. "|r" end
-  lines[#lines + 1] = ""
-  lines[#lines + 1] = "It's how the numbers are worked out, not how you have to play. Ranks are the ones that heal most."
-  return table.concat(lines, "\n")
-end
--- Playstyle  [ Best for you: Renew filler  v ]   the game's dropdown: the best
--- for you (the default), or one of the built-ins. Never edited; without the
--- game's dropdown, a button that steps through them.
-local function playstyleKeys()
-  local S = ns.State and ns.State()
-  local t = S and S.t
-  local keys = {}
-  for k, r in pairs(E.BUILTIN_ROTATIONS) do
-    if not r.sheetOnly and (not r.requires or (t and (t[r.requires] or 0) > 0)) then keys[#keys + 1] = k end
-  end
-  table.sort(keys, function(a, b) return E.BUILTIN_ROTATIONS[a].name:lower() < E.BUILTIN_ROTATIONS[b].name:lower() end)
-  table.insert(keys, 1, E.BEST)
-  return keys
-end
-function O.PlaystyleName(key)
-  if key == E.BEST then
-    local r = E.ROTATIONS[E.BEST]
-    return "Best for you" .. (r and (": " .. r.name) or "")
-  end
-  local r = E.BUILTIN_ROTATIONS[key]
-  return r and r.name or ""
-end
--- What each playstyle in the menu heals per second (after overheal) with your stats now,
--- as the Math tab would show it once picked: yours and, with Best for you, the built-ins
--- come from Core.lua; the rest are worked out when the menu opens, once a state.
-local hpsCache = {}
-function O.PlaystyleHPS(key)
-  local S = ns.State and ns.State()
-  if not (S and S.weights and E.ROTATIONS[key]) then return nil end
-  if hpsCache.state ~= S then hpsCache = { state = S } end
-  if hpsCache[key] == nil then
-    local res
-    if key == S.rotation then
-      res = S.weights.base
-    elseif S.menuHPS and S.menuHPS[key] then
-      res = { ehps = S.menuHPS[key] }
-    else
-      local set = S.input.settings
-      local ok, r = pcall(E.Rotation, key, S.st, E.Talents(S.input.talents, set.rules, set.overrides), set)
-      res = ok and r or nil
-    end
-    hpsCache[key] = res and res.ehps or false
-  end
-  return hpsCache[key] or nil
-end
--- "Penance + raid shields (693)"
-function O.PlaystyleLabel(key)
-  local hps = O.PlaystyleHPS(key)
-  return O.PlaystyleName(key) .. (hps and string.format(" (%.0f)", hps) or "")
-end
-local function CountsAs(parent, x, y, w)
-  local label = Label(parent, "Playstyle", "GameFontNormal", x, y - 6)
-  local lhit = CreateFrame("Frame", nil, parent)
-  lhit:SetPoint("TOPLEFT", x, y)
-  lhit:SetSize(100, 22)
-  lhit:EnableMouse(true)
-  Tip(lhit, "Playstyle", countsHelp)
-  local function current()
-    local k = db().rotation
-    return (k == E.BEST or E.BUILTIN_ROTATIONS[k]) and k or E.BEST
-  end
-  local function pick(k) db().rotation = k; O.Changed(true) end
-  local dd = try("DropdownButton", parent, "WowStyle1DropdownTemplate")
-  if dd and dd.SetupMenu then
-    dd:SetPoint("TOPLEFT", parent, "TOPLEFT", x + 102, y)
-    dd:SetWidth(w)
-    dd:SetupMenu(function(_, root)
-      for i, k in ipairs(playstyleKeys()) do
-        -- the window's refresh only needs the closed field's text: no model runs then
-        local radio = root:CreateRadio(O.quietMenu and O.PlaystyleName(k) or O.PlaystyleLabel(k),
-          function(v) return current() == v end, pick, k)
-        if radio and radio.SetTooltip then
-          radio:SetTooltip(function(tooltip)
-            tooltip:SetText(O.PlaystyleName(k), 1, 1, 1)
-            local r = E.ROTATIONS[k]
-            local set = ns.db and ns.db.settings or {}
-            tooltip:AddLine(k == E.BEST and (set.adaptive and
-              "One plan over every spell you know: each as often as it can go at most, and how many of each, at which " ..
-              "rank, is what heals most with your fight's mana and time. Worked out again when your gear, talents or " ..
-              "settings change." or "The best way to use the spells you know, with your gear, talents and " ..
-              "these settings. Worked out again when they change.") or (r and r.help or ""), nil, nil, nil, true)
-            local hps = O.PlaystyleHPS(k)
-            if hps then tooltip:AddLine(string.format("Heals %.0f per second (after overheal) with your stats now.", hps), 1, 0.82, 0, true) end
-            -- the plan's blocks, as the Best playstyle has them now
-            if k == E.BEST and set.adaptive and r and r.help then tooltip:AddLine(r.help, 0.8, 0.8, 0.8, true) end
-          end)
-        end
-        if i == 1 and root.CreateDivider then root:CreateDivider() end
-      end
-    end)
-    if dd.SetSelectionTranslator then dd:SetSelectionTranslator(function() return O.PlaystyleName(current()) end) end
-    O.rows[#O.rows + 1] = function()
-      if dd.GenerateMenu then O.quietMenu = true; pcall(dd.GenerateMenu, dd); O.quietMenu = false end
-    end
-  else
-    dd = Button(parent, "", w, 20, function()
-      local keys, at = playstyleKeys(), 1
-      for i, k in ipairs(keys) do if k == current() then at = i end end
-      pick(keys[at % #keys + 1])
-    end)
-    dd:SetPoint("TOPLEFT", parent, "TOPLEFT", x + 102, y)
-    O.rows[#O.rows + 1] = function()
-      local t = O.PlaystyleName(current())
-      if dd.label then dd.label:SetText(t) else dd:SetText(t) end
-    end
-  end
-  Tip(dd, "Playstyle", countsHelp)
-  O.controls.rot = dd
-  return label
 end
 
 local function Window()
@@ -401,7 +214,6 @@ function O.ShowTab(key)
   if O.frame and O.frame.SetHeight then
     O.frame:SetHeight(key == "settings" and SETTINGS_HEIGHT or key == "options" and OPTIONS_HEIGHT or HEIGHT)
   end
-  for _, f in pairs(O.panels or {}) do f:Hide() end
   -- hide every other pane, then show this tab's
   for _, t in ipairs(TABS) do if t.key ~= key then O.panes[t.key]:Hide() end end
   for i, t in ipairs(TABS) do
@@ -417,7 +229,7 @@ function O.ShowTab(key)
   if O.frame and PanelTemplates_SetTab then
     for i, t in ipairs(TABS) do if t.key == key then pcall(PanelTemplates_SetTab, O.frame, i) end end
   end
-  if O.frame then O.Refresh() end
+  if O.frame and O.frame:IsShown() then O.Refresh() end   -- (opening the window refreshes too)
 end
 
 -- Blizzard's own tabs under the window (like the character window), plain buttons if missing.
@@ -488,7 +300,7 @@ end
 -- numbers in it and where each one comes from (Models/PriestMath.lua builds the
 -- rows; this lays them out). A boxed value can be typed over: a number the model
 -- uses becomes yours everywhere (db.overrides, until you put it back), a setting
--- is the same setting as on the Stats tab.
+-- your spell numbers use is set here and nowhere else.
 local MATH_COLS = {   -- title, x, width, justify; then the revert icon
   { "Item", 0, 176, "LEFT" }, { "Formula", 176, 520, "LEFT" }, { "Value", 696, 90, "RIGHT" },
 }
@@ -588,7 +400,7 @@ local function MathTip(owner, row)
   if r.help then GameTooltip:AddLine(r.help, nil, nil, nil, true) end
   if e and e.id then
     GameTooltip:AddLine(e.orig ~= nil and "Click to change your value; right-click to put back the game's."
-      or "Click to type your own value. It is used everywhere: HPS, Your spells, item tooltips.", 0.25, 1, 0.25, true)
+      or "Click to type your own value. It is used everywhere: Your spells, spell tooltips, what a stat is worth.", 0.25, 1, 0.25, true)
   elseif e and e.setting then
     GameTooltip:AddLine("Click to change this setting; right-click for its starting value.", 0.25, 1, 0.25, true)
   end
@@ -883,8 +695,10 @@ function O.MathCommit(text)
 end
 
 -- A setting's starting value (what Defaults puts back), or nil.
+local defaults   -- (the same all session)
 function O.SettingDefault(path)
-  local d = ns.ClassDefaults(ns.model).settings
+  defaults = defaults or ns.ClassDefaults(ns.model).settings
+  local d = defaults
   for _, k in ipairs(path) do d = type(d) == "table" and d[k] or nil end
   return type(d) == "number" and d or nil
 end
@@ -940,7 +754,7 @@ function O.FillMath(S)
     if r.head then
       if i > 1 then y = y + 6 end
       if r.anchor then O.mathAnchors[r.anchor] = y end
-      -- a section inside the one before (one cast of each fight spell): lighter, indented
+      -- a section inside the one before (one cast of each spell): lighter, indented
       row.wide:SetFontObject(r.sub and "GameFontNormalSmall" or "GameFontNormal")
       Recolor(row.band, 0.55, 0.42, 0.1, r.sub and 0.14 or 0.30)
       if r.sub then row.wide:SetPoint("TOPLEFT", PAD + 12, -3) end
@@ -1034,11 +848,10 @@ function O.MathRowClick(row)
   O.FillMath(O.mathState or ns.State())
 end
 
--- Show the Math tab, scrolled to a section ("spells": Your spells; "settings":
--- the fight's other assumptions), or where it was.
+-- Show the Math tab, scrolled to a section ("spells": Your spells; "worth": what a
+-- stat is worth), or where it was.
 function O.ShowMath(anchor)
   O.ShowTab("math")
-  O.FillMath(O.mathState or ns.State())
   local sf = O.mathScroll
   local function scroll()
     local y = anchor and O.mathAnchors and O.mathAnchors[anchor]
@@ -1079,7 +892,7 @@ local function YourValuesLine(frame)
     end
     table.sort(lines)
     return "Values you typed on the Math tab, used instead of the game's in every number " ..
-      "(HPS, stat values, Your spells, item tooltips):\n\n" .. table.concat(lines, "\n")
+      "(stat values, Your spells, spell tooltips):\n\n" .. table.concat(lines, "\n")
   end
   Tip(hit, "Your values", list)
   Tip(reset, "Put all back", "Use the game's own values again everywhere. Your settings stay as they are.")
@@ -1097,296 +910,7 @@ function O.FillYourValues()
   b:Show()
 end
 
----------------------------------------------------------------------------
--- Potions, on the Stats tab (left column): the potions and runes you drink in
--- a fight and how many of each, grouped by the cooldown they share:
---   Potions
---   Potion cooldown: 3 fit in a 300 s fight
---     Major Mender's Potion     [-]  1  [+]  [Remove]
---     Major Mana Potion         [-]  2  [+]  [Remove]
---   Rune cooldown: 3 fit in a 300 s fight
---     Demonic Rune              [-]  3  [+]  [Remove]
---   [ Add potion...  v ]
---   Best for you: Major Mender's Potion x1, ... (+12.3 HPS)   [Use it]
--- Counts stop at what fits; reaching it means "as many as fit", which then follows
--- the fight length. The model: E.PotionPlan, E.BestPotions (Models/Priest.lua).
----------------------------------------------------------------------------
-local MAX_POTIONS = 5
-local POTION_HELP = "The potions and runes you drink in a fight. Potions share one cooldown " ..
-  "(2 minutes), so together they fit only so many times in a fight: the first in the list gets its count, " ..
-  "the next what is left. Runes have their own cooldown, so they come on top.\n\n" ..
-  "Mana potions add their average mana to the fight; a Mender's Potion adds its healing for 30 seconds, " ..
-  "counted as healing power on average over the fight.\n\nThe best mix of your potions for this fight is " ..
-  "shown below the list."
-
-local function potionList() local s = db().settings; s.potions = s.potions or {}; return s.potions end
-
--- The plan for the list now (how many of each really fit), or nil.
-local function potionPlan()
-  local S = ns.State()
-  if not (S and S.st) then return nil end
-  local set = {}
-  for k, v in pairs(S.input.settings) do set[k] = v end
-  set.potions = potionList()
-  return E.PotionPlan(S.st, set)
-end
-
-local function planItem(plan, i)
-  for _, it in ipairs(plan and plan.items or {}) do if it.index == i then return it end end
-end
-
--- [-] / [+] on row i: up to what is left on its cooldown; reaching that is "all".
-function O.PotionStep(i, d)
-  local list = potionList()
-  local e = list[i]
-  if not e then return end
-  local plan = potionPlan()
-  local it = planItem(plan, i)
-  local n = it and it.n or 0
-  if d > 0 then
-    local g = it and plan.groups[it.def.group]
-    local room = g and (g.fits - g.used + n) or n
-    if n + 1 >= room then e.n = E.POTION_ALL else e.n = n + 1 end
-  else
-    e.n = math.max(0, n - 1)
-  end
-  O.Changed(true)
-end
-
-function O.PotionRemove(i)
-  table.remove(potionList(), i)
-  O.Changed(true)
-end
-
-function O.PotionAdd(key)
-  local list = potionList()
-  if #list >= MAX_POTIONS then return end
-  for _, e in ipairs(list) do if e.key == key then return end end
-  list[#list + 1] = { key = key, n = E.POTION_ALL }
-  O.Changed(true)
-end
-
--- The best counts for your list (cached per state), and how much more they heal.
-local bestCache = {}
-function O.PotionBest()
-  local S = ns.State()
-  if not (S and S.weights) then return nil end
-  if bestCache.state ~= S then
-    local set = {}
-    for k, v in pairs(S.input.settings) do set[k] = v end
-    set.potions = potionList()
-    local ok, best, hps = pcall(E.BestPotions, S.rotation, S.st, S.t, set)
-    bestCache = { state = S, best = ok and best or nil, gain = ok and hps and (hps - S.weights.base.ehps) or nil }
-    if not ok then ns.LogError("bestPotions", best) end
-  end
-  return bestCache.best, bestCache.gain
-end
-
-function O.PotionUseBest()
-  local best = O.PotionBest()
-  if not best then return end
-  local list = potionList()
-  for i, b in ipairs(best) do if list[i] and list[i].key == b.key then list[i].n = b.n end end
-  -- an item that takes all that is left on its cooldown follows the fight length
-  local plan = potionPlan()
-  for i, e in ipairs(list) do
-    local it = planItem(plan, i)
-    local g = it and plan.groups[it.def.group]
-    if g and e.n > 0 and g.used == g.fits and it.n == e.n then
-      local after = false
-      for j = i + 1, #list do local o = planItem(plan, j); if o and o.def.group == it.def.group and o.n > 0 then after = true end end
-      if not after then e.n = E.POTION_ALL end
-    end
-  end
-  O.Changed(true)
-end
-
-local function PotionSettings(p, x, y)
-  local head = Header(p, "Potions", x, y)
-  local hit = CreateFrame("Frame", nil, p)
-  hit:SetPoint("TOPLEFT", x, y + 2)
-  hit:SetSize(COL_W, 18)
-  if hit.EnableMouse then hit:EnableMouse(true) end
-  Tip(hit, "Potions", POTION_HELP)
-  local rows, groupLines = {}, {}
-  for i = 1, MAX_POTIONS do
-    local r = { name = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"),
-                count = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall") }
-    r.name:SetWidth(160); r.name:SetJustifyH("LEFT")
-    r.count:SetWidth(30); r.count:SetJustifyH("CENTER")
-    r.minus = Button(p, "-", 22, 20, function() O.PotionStep(r.index, -1) end)
-    r.plus = Button(p, "+", 22, 20, function() O.PotionStep(r.index, 1) end)
-    r.remove = Button(p, "Remove", 62, 20, function() O.PotionRemove(r.index) end)
-    r.hit = CreateFrame("Frame", nil, p)
-    r.hit:SetSize(160, 20)
-    if r.hit.EnableMouse then r.hit:EnableMouse(true) end
-    r.hit:SetScript("OnEnter", function(self)
-      if not r.item then return end
-      local it, def = r.item, r.item.def
-      local lines = def.text .. ". " .. (E.POTION_GROUPS[def.group] and E.POTION_GROUPS[def.group].name or "") .. " (2 minutes)."
-      if it.tooLow then lines = lines .. "\n\n|cffff5050Needs level " .. def.lvl .. ".|r"
-      elseif it.want >= E.POTION_ALL then lines = lines .. "\n\nAs many as fit in the fight (follows the fight length)."
-      elseif it.want > it.n then lines = lines .. "\n\n" .. it.want .. " set, " .. it.n .. " fit after the potions above it." end
-      ShowTip(self, def.name, lines)
-    end)
-    r.hit:SetScript("OnLeave", HideTip)
-    rows[i] = r
-    O.controls["potion:" .. i] = r
-  end
-  for g = 1, 2 do groupLines[g] = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall") end
-  O.controls.potionGroups = groupLines
-
-  -- Add potion...: the game's dropdown; every potion you can use, with its worth
-  local add = try("DropdownButton", p, "WowStyle1DropdownTemplate")
-  if add and add.SetupMenu then
-    add:SetWidth(190)
-    if add.SetDefaultText then add:SetDefaultText("Add potion...") end
-    add:SetupMenu(function(_, root)
-      local list = potionList()
-      if #list >= MAX_POTIONS then
-        if root.CreateTitle then root:CreateTitle("At most " .. MAX_POTIONS .. " potions") end
-        return
-      end
-      local S = ns.State()
-      local level = S and S.st and S.st.level or 60
-      local have = {}
-      for _, e in ipairs(list) do have[e.key] = true end
-      local groups = {}
-      for key, g in pairs(E.POTION_GROUPS) do groups[#groups + 1] = { key = key, g = g } end
-      table.sort(groups, function(a, b) return a.g.order < b.g.order end)
-      for _, gr in ipairs(groups) do
-        local any = false
-        for _, def in ipairs(E.POTIONS) do
-          if def.group == gr.key and not have[def.key] and (def.lvl or 1) <= level then
-            if not any and root.CreateTitle then root:CreateTitle(gr.g.name) end
-            any = true
-            local label = def.name
-            if not O.quietMenu and S and S.weights then
-              local ok, v = pcall(E.PotionValue, S.rotation, S.st, S.t, S.input.settings, def.key)
-              if ok and v then label = string.format("%s  |cff9d9d9d%+.1f HPS|r", def.name, v) end
-            end
-            local b = root:CreateButton(label, function() O.PotionAdd(def.key) end)
-            if b and b.SetTooltip then
-              b:SetTooltip(function(tooltip)
-                tooltip:SetText(def.name, 1, 1, 1)
-                tooltip:AddLine(def.text .. ".", nil, nil, nil, true)
-                tooltip:AddLine("HPS: what it adds used as often as it fits, instead of the others on its cooldown.", 0.6, 0.6, 0.6, true)
-              end)
-            end
-          end
-        end
-      end
-    end)
-    O.controls.potionAdd = add
-  end
-
-  -- Best for you: ... [Use it]
-  local best = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  best:SetWidth(COL_W - 70); best:SetJustifyH("LEFT")
-  local use = Button(p, "Use it", 62, 20, function() O.PotionUseBest() end)
-  Tip(use, "Use it", "Set the counts to the best mix of your potions for this fight.")
-  O.controls.potionBest, O.controls.potionUseBest, O.potionBestText = best, use, best
-
-  O.rows[#O.rows + 1] = function()
-    local list = potionList()
-    local plan = potionPlan()
-    local fl = db().settings.fightLength
-    -- display order: by cooldown group, then as listed
-    local order = {}
-    for i, e in ipairs(list) do
-      local def = E.POTION_BY_KEY[e.key]
-      if def then order[#order + 1] = { i = i, def = def } end
-    end
-    table.sort(order, function(a, b)
-      local ga, gb = E.POTION_GROUPS[a.def.group].order, E.POTION_GROUPS[b.def.group].order
-      if ga ~= gb then return ga < gb end
-      return a.i < b.i
-    end)
-    for _, r in ipairs(rows) do
-      r.index, r.item = nil, nil
-      for _, w in ipairs({ r.name, r.count, r.minus, r.plus, r.remove, r.hit }) do w:Hide() end
-    end
-    for _, gl in ipairs(groupLines) do gl:Hide() end
-    local ly, gi, lastGroup = y - 22, 0, nil
-    for n, o in ipairs(order) do
-      if n > MAX_POTIONS then break end
-      if o.def.group ~= lastGroup then
-        lastGroup = o.def.group
-        gi = gi + 1
-        local gl = groupLines[gi]
-        if gl then
-          local g = plan and plan.groups[o.def.group]
-          gl:ClearAllPoints(); gl:SetPoint("TOPLEFT", p, "TOPLEFT", x, ly)
-          gl:SetText(string.format("%s: %d fit in a %d s fight", E.POTION_GROUPS[o.def.group].name,
-            g and g.fits or E.PotionFits(fl, o.def.group), fl))
-          gl:Show()
-          ly = ly - 16
-        end
-      end
-      local r, it = rows[n], planItem(plan, o.i)
-      r.index, r.item = o.i, it
-      r.name:ClearAllPoints(); r.name:SetPoint("TOPLEFT", p, "TOPLEFT", x + 8, ly - 4)
-      r.hit:ClearAllPoints(); r.hit:SetPoint("TOPLEFT", p, "TOPLEFT", x + 8, ly)
-      r.minus:ClearAllPoints(); r.minus:SetPoint("TOPLEFT", p, "TOPLEFT", x + 170, ly)
-      r.count:ClearAllPoints(); r.count:SetPoint("TOPLEFT", p, "TOPLEFT", x + 192, ly - 4)
-      r.plus:ClearAllPoints(); r.plus:SetPoint("TOPLEFT", p, "TOPLEFT", x + 222, ly)
-      r.remove:ClearAllPoints(); r.remove:SetPoint("TOPLEFT", p, "TOPLEFT", x + 250, ly)
-      if it and it.tooLow then
-        r.name:SetText("|cff9d9d9d" .. o.def.name .. " (level " .. o.def.lvl .. ")|r")
-        r.count:SetText("")
-      else
-        r.name:SetText(o.def.name)
-        r.count:SetText(tostring(it and it.n or 0))
-        r.minus:Show(); r.plus:Show(); r.count:Show()
-        local g = it and plan.groups[o.def.group]
-        if r.plus.SetEnabled then r.plus:SetEnabled(g ~= nil and g.used < g.fits) end
-        if r.minus.SetEnabled then r.minus:SetEnabled((it and it.n or 0) > 0) end
-      end
-      r.name:Show(); r.remove:Show(); r.hit:Show()
-      ly = ly - 22
-    end
-    if #order == 0 then
-      groupLines[1]:ClearAllPoints(); groupLines[1]:SetPoint("TOPLEFT", p, "TOPLEFT", x, ly)
-      groupLines[1]:SetText("No potions: add the ones you drink in a fight."); groupLines[1]:Show()
-      ly = ly - 16
-    end
-    if add and add.SetupMenu then
-      add:ClearAllPoints(); add:SetPoint("TOPLEFT", p, "TOPLEFT", x, ly - 4)
-      if add.SetEnabled then add:SetEnabled(#list < MAX_POTIONS) end
-      if add.GenerateMenu then O.quietMenu = true; pcall(add.GenerateMenu, add); O.quietMenu = false end
-      ly = ly - 32
-    end
-    -- the best mix of these potions, when it differs from yours
-    best:Hide(); use:Hide()
-    local b, gain = O.PotionBest()
-    if b and plan then
-      local differs = false
-      for _, e in ipairs(b) do
-        local idx
-        for i, l in ipairs(list) do if l.key == e.key then idx = i end end
-        local it = idx and planItem(plan, idx)
-        if (it and it.n or 0) ~= e.n then differs = true end
-      end
-      best:ClearAllPoints(); best:SetPoint("TOPLEFT", p, "TOPLEFT", x, ly - 4)
-      if differs and gain and gain > 0.05 then
-        local parts = {}
-        for _, e in ipairs(b) do
-          local def = E.POTION_BY_KEY[e.key]
-          if def and e.n > 0 then parts[#parts + 1] = def.name .. " x" .. e.n end
-        end
-        best:SetText(string.format("Best for you: %s |cff40ff40(%+.1f HPS)|r",
-          #parts > 0 and table.concat(parts, ", ") or "none", gain))
-        use:ClearAllPoints(); use:SetPoint("TOPLEFT", p, "TOPLEFT", x + COL_W - 62, ly)
-        use:Show()
-      else
-        best:SetText("|cff9d9d9dThese counts are the best mix of your potions for this fight.|r")
-      end
-      best:Show()
-    end
-  end
-end
-
--- Tooltips, on the Options tab: the item line and what it shows, the spell line.
+-- Tooltips, on the Options tab: the item lines, the spell lines.
 local function TooltipSettings(p, x, y)
   local tips = function() return db().tooltips end
   local function opt(id, oy, label, help, key)
@@ -1394,13 +918,12 @@ local function TooltipSettings(p, x, y)
       function() return tips()[key] ~= false end, function(v) tips()[key] = v end)
   end
   Header(p, "Tooltips", x, y)
-  opt("tipItems", y - 24, "Show Holy Math on item tooltips",
-    "A line on item tooltips with how much the item gains or loses you in healing per second, " ..
-    "worked out by running the whole model with it equipped. Set bonuses it completes or breaks are " ..
-    "in the number, each with a line of its own.", "items")
-  opt("tipItemNumber", y - 48, "Show the number (+16.2 HPS)", "The change in healing per second.", "itemNumber")
-  opt("tipItemPct", y - 72, "Show it in % (+1.8%)", "The change as a share of your healing per second.", "itemPercent")
-  opt("tipSpells", y - 96, "Show Holy Math on spell tooltips",
+  Check(p, "tipItems", x, y - 24, "Show Holy Math on item tooltips",
+    "Whether the item is better than what you wear, and by how much, in healing power: what each of its stats is worth " ..
+    "to your spec in raid logs, with your talents and buffs. Set bonuses it completes or breaks, and an enchant on it, " ..
+    "have a line of their own. Hold Shift for what each stat gives.",
+    ns.ItemLines, ns.SetItemLines)
+  opt("tipSpells", y - 48, "Show Holy Math on spell tooltips",
     "Lines on the tooltips of the healing spells you know: that rank's expected heal (with crits), heal per mana " ..
     "and per second before overheal, and which of your ranks is the most efficient (heals the most per mana).\n\n" ..
     "Hold Shift for the math: base heal + coefficient x healing power, talents, crits and your overheal, " ..
@@ -1415,7 +938,7 @@ local function ItemSettings(p, x, y)
   Check(p, "tipBagArrows", x, y - 24, "Show upgrade arrows in your bags and bank",
     "A green arrow on the icon of each item in your bags and bank that its tooltip calls an upgrade, and a " ..
     "red one pointing down on a downgrade. Same number as the tooltip: nothing on items that aren't gear " ..
-    "for you, that you can't use, or that change nothing.",
+    "for you, that you can't use, or that are about equal.",
     function() return tips().bagArrows ~= false end,
     function(v) tips().bagArrows = v; if ns.BagArrows then ns.BagArrows.Refresh() end end)
 end
@@ -1459,8 +982,7 @@ end
 ---------------------------------------------------------------------------
 -- Profiles (Core.lua ns.Profiles): top right of the window, on both tabs.
 --   Profile  [ 3 bounces  v ]
--- The menu lists every profile with what it heals per second on your gear now
--- (hover: how it differs from your settings), then New / Rename / Delete. The
+-- The menu lists every profile (hover: how it differs from your settings), then New / Rename / Delete. The
 -- loaded profile saves itself: every change goes into it (Core.lua P.Sync). Names are asked for in the game's own popup (StaticPopup). Without the
 -- game's dropdown (WowStyle1) there are no profiles in the window; /hm profile
 -- still works.
@@ -1536,18 +1058,15 @@ function O.DeleteProfile(name)
   StaticPopup_Show("HOLYMATH_PROFILE_DELETE", name, nil, name)
 end
 
-local function profileHelp() return "Keep several sets of settings under names and switch between them here: " ..
-  (E.FIGHT_SUMMARY or "the fight") .. ", and the overheal you set per spell " ..
-  "on the Math tab. The loaded profile saves itself: whatever you change goes into it.\n\nThe list shows what each profile heals per second with your gear now, so you can " ..
-  "compare them without switching; hover one to see how it differs from your settings.\n\n" ..
+local function profileHelp() return "Keep several sets of the Math tab's settings under names and switch between them here: " ..
+  "overheal per spell, " .. (E.SPELL_SUMMARY or "your spells") .. ". The loaded profile saves itself: whatever you change goes into it.\n\n" ..
+  "Hover one in the list to see how it differs from your settings. They change your spell numbers, not what gear is worth.\n\n" ..
   "Values you typed over the game's on the Math tab (your stats, talents) are not part of a profile. " ..
   "/hm profile <name> loads one from a macro." end
 
 local function profileTip(tooltip, name)
   local P = ns.Profiles
   tooltip:SetText(name, 1, 1, 1)
-  local h = P.HPS(name)
-  if h then tooltip:AddLine(string.format("%s HPS with your gear now", fmtInt(h)), 0.25, 1, 0.25) end
   local diff = P.Diff(name)
   if name == P.Loaded() then
     tooltip:AddLine("Loaded: what you change is saved into it.", nil, nil, nil, true)
@@ -1575,9 +1094,7 @@ local function ProfileControls(frame)
     local names = P.List()
     if #names == 0 and root.CreateTitle then root:CreateTitle("No profiles yet") end
     for _, n in ipairs(names) do
-      -- the window's refresh only needs the closed field's text: no model runs then
-      local h = not O.quietMenu and P.HPS(n) or nil
-      local radio = root:CreateRadio(h and string.format("%s  |cff9d9d9d%s HPS|r", n, fmtInt(h)) or n, isSelected, setSelected, n)
+      local radio = root:CreateRadio(n, isSelected, setSelected, n)
       if radio and radio.SetTooltip then radio:SetTooltip(function(tooltip) profileTip(tooltip, n) end) end
     end
     if not root.CreateButton then return end
@@ -1589,14 +1106,10 @@ local function ProfileControls(frame)
       root:CreateButton("Delete \"" .. cur .. "\"...", function() O.DeleteProfile(cur) end)
     end
   end)
-  -- the closed field: the loaded profile's name, without its HPS
   if dd.SetSelectionTranslator then dd:SetSelectionTranslator(function() return P.Loaded() or "None" end) end
   Tip(dd, "Profiles", profileHelp)
   O.controls.profile = dd
-  -- (the menu itself is built again, with the HPS, each time it opens)
-  O.rows[#O.rows + 1] = function()
-    if dd.GenerateMenu then O.quietMenu = true; pcall(dd.GenerateMenu, dd); O.quietMenu = false end
-  end
+  O.rows[#O.rows + 1] = function() if dd.GenerateMenu then pcall(dd.GenerateMenu, dd) end end
 end
 
 -- "Holy Math 1.0.1", from the .toc (the packager writes the release's version
@@ -1608,44 +1121,6 @@ function O.VersionText()
   if not ok or type(v) ~= "string" or v == "" then return "Holy Math" end
   if v:find("@", 1, true) then return "Holy Math (development copy)" end
   return "Holy Math " .. v
-end
-
--- The window's own pieces, for the Playstyles tab (Playstyles.lua).
-O.UI = { try = try, Button = Button, Tip = Tip, ShowTip = ShowTip, HideTip = HideTip, Label = Label, Header = Header,
-         Check = Check, Flat = Flat, complain = complain, editBoxOf = editBoxOf, LEFT = LEFT, TOP = TOP }
-
--- A panel beside the window (potions; tooltips and the minimap button): the game's
--- basic frame with a title and close button, opened by a button on the Stats tab,
--- one at a time; it closes with the window or another tab.
-O.panels = {}
-function O.Panel(owner, key, title, w, h)
-  local f = try("Frame", owner, "BasicFrameTemplateWithInset")
-  if not (f and f.SetSize) then
-    f = CreateFrame("Frame", nil, owner, "BackdropTemplate")
-    if f.SetBackdrop then
-      f:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border", tile = true, tileSize = 32, edgeSize = 32,
-        insets = { left = 11, right = 12, top = 12, bottom = 11 } })
-    end
-    local close = try("Button", f, "UIPanelCloseButton")
-    if close then close:SetPoint("TOPRIGHT", -2, -2); close:SetScript("OnClick", function() f:Hide() end) end
-  end
-  f:SetSize(w, h)
-  f:SetPoint("TOPLEFT", owner, "TOPRIGHT", 2, -24)
-  if f.SetFrameStrata then f:SetFrameStrata("DIALOG") end
-  if f.TitleText and f.TitleText.SetText then f.TitleText:SetText(title)
-  else Label(f, title, "GameFontNormal", 14, -8) end
-  if f.EnableMouse then f:EnableMouse(true) end
-  f:Hide()
-  O.panels[key] = f
-  O.controls["panel:" .. key] = f
-  return f
-end
-function O.ShowPanel(key)
-  for k, f in pairs(O.panels) do
-    if k == key and not f:IsShown() then f:Show() else f:Hide() end
-  end
-  O.Refresh()
 end
 
 local function Build()
@@ -1670,42 +1145,43 @@ local function Build()
   local frame = p
   p = O.panes.settings
 
-  -- The Stats tab: what your character heals and what each stat is worth to you, in the
-  -- Math tab's look (gold section bands, striped rows), and your fight under it. The other settings are on the Options tab.
-  --   Playstyle [ Best for you: Greater Heal filler v ]                [Your spells and overheal]
-  --   270 HPS  after overheal - 343 before, in a 180 s fight
+  -- The Stats tab: what each stat is worth to you, in the Math tab's look (gold section bands,
+  -- striped rows). Only gear: what your spell numbers count with is set on the Math tab.
+  --   Holy Priest  from raid logs, with your talents and buffs          [Your spells and overheal]
   --   +--------------------------------------------+---------------------------------------------+
-  --   | Worth in healing power                     | Where your healing comes from               |
-  --   | MP5       | mana back every 5 s  |   2.32   | Greater Heal                     |   53%    |
+  --   | What a point on your gear is worth         | From raid logs: Holy Priest                 |
+  --   | Healing power |                    | 1.00  | 1 mana in your pool               | 0.0426  |
+  --   | MP5           | mana back every 5 s| 1.75  | 1 MP5                             |  1.75   |
   --   | ...                                        | ...                                         |
   --   +--------------------------------------------+---------------------------------------------+
-  --   Worth: what one of a stat heals, counted in healing power ...
+  --   All in healing power ...
   local W = MATH_WIDTH - 2 * MARGIN
   local y = TOP
-  CountsAs(p, LEFT, y, 262)
   local ohb = Button(p, "Your spells and overheal", 176, 22, function() O.ShowMath("spells") end)
   ohb:SetPoint("TOPLEFT", p, "TOPLEFT", LEFT + W - 176, y)
   Tip(ohb, "Your spells", "Opens the Math tab at Your spells: every healing spell you know, all its ranks, " ..
-    "the most efficient one, and the overheal you expect for it.")
+    "the most efficient one, and the overheal you expect for it. What else your spell numbers count with " ..
+    "is set there too, in each spell's working.")
   O.controls.YourSpells = ohb
 
-  -- the result in a line
-  O.hps = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  y = y - 32   -- under Playstyle
-  O.hps:SetPoint("TOPLEFT", LEFT, y - 4)
-  O.hps:SetJustifyH("LEFT")
-  O.hps:SetText("")
-  O.hpsNote = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  O.hpsNote:SetPoint("BOTTOMLEFT", O.hps, "BOTTOMRIGHT", 6, 1)
-  O.hpsNote:SetJustifyH("LEFT")
+  -- your spec, and where the numbers come from (or why there are none)
+  O.spec = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  O.spec:SetPoint("TOPLEFT", LEFT, y - 4)
+  O.spec:SetJustifyH("LEFT")
+  O.spec:SetText("")
+  O.specNote = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  O.specNote:SetPoint("BOTTOMLEFT", O.spec, "BOTTOMRIGHT", 6, 1)
+  O.specNote:SetJustifyH("LEFT")
   local rhit = CreateFrame("Frame", nil, p)
   rhit:SetPoint("TOPLEFT", LEFT, y - 2)
   rhit:SetSize(W - 190, 18)
   rhit:EnableMouse(true)
-  Tip(rhit, "HPS (healing per second)",
-    "What you heal per second over your fight, with your current stats, talents and spells, after the " ..
-    "overheal you expect, in the playstyle Holy Math counts you as (Playstyle, above). Updates by itself when your " ..
-    "gear, buffs, talents or settings change; item tooltips use the same settings.")
+  Tip(rhit, "Where this comes from", function()
+    return "Holy Math counts gear with what each stat was worth to healers of your spec as they really played in " .. ns.RaidValues.KILLS ..
+      " raid boss kills on Warcraft Logs (December 2026). Your spec is the talent tree you have the most points in. " ..
+      "There is nothing to set: your talents, race, buffs and stats are read from the game.\n\n" ..
+      "It is for raids only: dungeons are not in it."
+  end)
 
   -- a table's pieces on pane tp, its two columns at CX, CW wide: a section's gold band, and
   -- a row's grid (every other one striped, a line under it, lines between its columns)
@@ -1733,17 +1209,17 @@ local function Build()
     end
   end
 
-  -- the table: one inset, what each stat is worth on the left, where your healing comes from on the right
-  local TT, TH = y - 30, SH + 5 * RH
+  -- the table: one inset, what a point on your gear is worth on the left, the raid logs' own values on the right
+  local ROWS = 6
+  local TT, TH = y - 30, SH + ROWS * RH
   local inset = try("Frame", p, "InsetFrameTemplate")
   if inset then inset:SetPoint("TOPLEFT", p, "TOPLEFT", LEFT - 4, TT + 4); inset:SetSize(W + 8, TH + 8) end
   local NAME_W, VAL_W = 90, 60
-  local ry = band(p, 1, TT, "Worth in healing power")
+  local ry = band(p, 1, TT, "What a point on your gear is worth")
   O.weightCells = {}
-  for r = 1, 5 do
+  for r = 1, ROWS do
     grid(p, 1, ry, RH, r, { NAME_W, CW - VAL_W })
-    local c = { group = r <= 3 and 1 or 2,
-                name = Cell(p, CX[1] + 6, ry - 4, NAME_W - 10, "LEFT", "GameFontHighlightSmall"),
+    local c = { name = Cell(p, CX[1] + 6, ry - 4, NAME_W - 10, "LEFT", "GameFontHighlightSmall"),
                 note = Cell(p, CX[1] + NAME_W + 6, ry - 4, CW - NAME_W - VAL_W - 12, "LEFT", "GameFontDisableSmall"),
                 value = Cell(p, CX[1] + CW - VAL_W + 6, ry - 4, VAL_W - 12, "RIGHT", "GameFontHighlightSmall") }
     -- one line each (a note too long is cut, never wrapped into the next row)
@@ -1753,158 +1229,31 @@ local function Build()
   end
   local whit = CreateFrame("Frame", nil, p)
   whit:SetPoint("TOPLEFT", CX[1], TT)
-  whit:SetSize(CW, SH + 5 * RH)
+  whit:SetSize(CW, TH)
   whit:EnableMouse(true)
-  Tip(whit, "Worth in healing power",
-    "What one of each stat is worth to you right now, counted in healing power: MP5 1.39 means " ..
-    "1 MP5 heals as much as 1.39 healing power.\n\nGear gives intellect, MP5 and spirit by the point, " ..
-    "but crit and haste by the 1%, so those two are per 1%: an item with +1% crit at 6.84 is " ..
-    "worth about +7 healing power. The best of each kind is green. Item tooltips weigh a whole item for you.\n\n" ..
-    "The values change with your gear, talents and fight.")
-  ry = band(p, 2, TT, "Where your healing comes from")
-  O.split = { rows = {} }
-  for r = 1, 5 do
+  Tip(whit, "What a point on your gear is worth",
+    "What one of each stat on an item is worth to you, counted in healing power: MP5 1.75 means " ..
+    "1 MP5 is as good as 1.75 healing power.\n\nGear gives crit and haste by the 1%, so those two are per 1%. " ..
+    "The best of the others is green. Item tooltips add up a whole item for you; the Math tab shows how each value is worked out.\n\n" ..
+    "The values change with your talents and buffs, not with your gear.")
+  ry = band(p, 2, TT, "From raid logs")
+  O.raidCells = {}
+  for r = 1, ROWS do
     grid(p, 2, ry, RH, r, { CW - VAL_W })
-    O.split.rows[r] = { name = Cell(p, CX[2] + 6, ry - 4, CW - VAL_W - 12, "LEFT", "GameFontHighlightSmall"),
-                        value = Cell(p, CX[2] + CW - VAL_W + 6, ry - 4, VAL_W - 12, "RIGHT", "GameFontHighlightSmall") }
-    for _, fs in pairs(O.split.rows[r]) do if fs.SetWordWrap then fs:SetWordWrap(false) end end
+    O.raidCells[r] = { name = Cell(p, CX[2] + 6, ry - 4, CW - VAL_W - 12, "LEFT", "GameFontHighlightSmall"),
+                       value = Cell(p, CX[2] + CW - VAL_W + 6, ry - 4, VAL_W - 12, "RIGHT", "GameFontHighlightSmall") }
+    for _, fs in pairs(O.raidCells[r]) do if fs.SetWordWrap then fs:SetWordWrap(false) end end
     ry = ry - RH
   end
   local shit = CreateFrame("Frame", nil, p)
   shit:SetPoint("TOPLEFT", CX[2], TT)
-  shit:SetSize(CW, SH + 5 * RH)
+  shit:SetSize(CW, TH)
   shit:EnableMouse(true)
-  Tip(shit, "Where your healing comes from", "Each spell's share of what you heal over the fight, after " ..
-    "overheal, in the playstyle Holy Math counts you as." ..
-    ((E.SPELLS and E.SPELLS.RENEW) and " Inspiration is the damage the tank's extra armor saves." or ""))
+  Tip(shit, "From raid logs", "What the healers of your spec got out of each as they really played, in healing power, before your talents: " ..
+    "a point of intellect or spirit on gear gives you some of these. The same for everyone of your spec.")
 
-  -- under the table: what the worth means
+  -- under the tables: what the worth means
   O.result = Label(p, "", "GameFontDisableSmall", LEFT, TT - TH - 10, W)
-
-  -- Your fight, under it: the same table look, each value in a box with the game's arrows either
-  -- side. Left the fight itself, right your mana (the totems, buffs and potions you get).
-  --   +-----------------------------------------+ +-----------------------------------------+
-  --   | Your fight                              | | Your mana                               |
-  --   | Fight length              < [  180 s ] >| | Mana Tide totems           < [    1 ] > |
-  --   | ...                                     | | Potions  Major Mana Potion  [Change...] |
-  --   +-----------------------------------------+ +-----------------------------------------+
-  local FT = TT - TH - 44
-  local FH = 26
-  local fy = { band(p, 1, FT, "Your fight"), band(p, 2, FT, "Your mana") }
-  local fn = { 0, 0 }
-  local MANA_ROWS = { tides = true, wisdom = true, spring = true, innervate = true }
-  local function stepper(col, id, label, help, get, set, lo, hi, step, fmt)
-    fn[col] = fn[col] + 1
-    local ry = fy[col]
-    grid(p, col, ry, FH, fn[col])
-    local x0 = CX[col]
-    local name = Cell(p, x0 + 6, ry - 7, CW - 170, "LEFT", "GameFontHighlightSmall")
-    name:SetText(label)
-    local hit = CreateFrame("Frame", nil, p)
-    hit:SetPoint("TOPLEFT", x0, ry)
-    hit:SetSize(CW - 160, FH)
-    hit:EnableMouse(true)
-    Tip(hit, label, help)
-    local function put(v) set(math.max(lo, math.min(hi, v))); O.Changed() end
-    local function arrow(dir, ax)
-      local b = CreateFrame("Button", nil, p)
-      b:SetSize(24, 24)
-      b:SetPoint("TOPLEFT", p, "TOPLEFT", ax, ry - 1)
-      local art = dir < 0 and "Prev" or "Next"
-      if b.SetNormalTexture then
-        b:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. art .. "Page-Up")
-        b:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. art .. "Page-Down")
-        b:SetDisabledTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. art .. "Page-Disabled")
-        b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
-      end
-      b:SetScript("OnClick", function()
-        put(get() + dir * step)
-        if PlaySound then pcall(PlaySound, 856) end
-      end)
-      Tip(b, label, help)
-      O.controls[id .. (dir < 0 and "-" or "+")] = b
-      return b
-    end
-    local bx = x0 + CW - 150
-    local minus = arrow(-1, bx)
-    -- the value in a box, as the Math tab's
-    local box = { bg = Flat(p, "BORDER", 0, 0, 0, 0.45) }
-    for _, side in ipairs({ "top", "bottom", "left", "right" }) do box[side] = Flat(p, "ARTWORK", 0.5, 0.44, 0.3, 0.9) end
-    local vx, vw, vy, vh = bx + 26, 90, ry - 4, 18
-    local function at(t, tx, ty, tw, th) if t then t:SetPoint("TOPLEFT", p, "TOPLEFT", tx, ty); t:SetSize(tw, th) end end
-    at(box.bg, vx, vy, vw, vh); at(box.top, vx, vy, vw, 1); at(box.bottom, vx, vy - vh + 1, vw, 1)
-    at(box.left, vx, vy, 1, vh); at(box.right, vx + vw - 1, vy, 1, vh)
-    local value = Cell(p, vx + 4, vy - 3, vw - 10, "RIGHT", "GameFontHighlightSmall")
-    local plus = arrow(1, vx + vw + 2)
-    local ctl = { value = value, minus = minus, plus = plus }
-    function ctl:SetValue(v) put(v) end
-    function ctl.onChange(_, v) put(v) end
-    O.controls[id] = ctl
-    O.rows[#O.rows + 1] = function()
-      local v = get()
-      value:SetText(fmt(v))
-      if minus.SetEnabled then minus:SetEnabled(v > lo) end
-      if plus.SetEnabled then plus:SetEnabled(v < hi) end
-    end
-    fy[col] = ry - FH
-  end
-  stepper(1, "fight", "Fight length",
-    "How long the fights you heal usually last (a typical raid boss: about 2 minutes; dungeon pulls: under 1). In long fights you run out of mana, so mana " ..
-    "(MP5, spirit, intellect) is worth more; in short fights healing power counts most.",
-    function() return db().settings.fightLength end, function(v) db().settings.fightLength = v end,
-    30, 900, 30, function(v) return v .. " s" end)
-  -- the class's own rows (Models/PriestMath.lua, Models/PaladinMath.lua: E.FIGHT_ROWS), the mana
-  -- sources on the right: { id, label, help, setting, lo, hi, step, format, default = } or
-  -- { id, label, help, setting, check = true }
-  for _, r in ipairs(E.FIGHT_ROWS or {}) do
-    local key, col = r[4], MANA_ROWS[r[1]] and 2 or 1
-    if r.check then
-      fn[col] = fn[col] + 1
-      grid(p, col, fy[col], FH, fn[col])
-      Check(p, r[1], CX[col] + 6, fy[col], r[2], r[3],
-        function() return db().settings[key] end, function(v) db().settings[key] = v end)
-      fy[col] = fy[col] - FH
-    elseif r.steps then
-      -- a few set values (Raid size: 5, 10, 20, 40): the arrows step through them; r.onSet(settings, v)
-      -- after a change (Raid size fills in each spell's overheal)
-      local steps = r.steps
-      local function at()
-        local v = db().settings[key] or r.default
-        for i, x in ipairs(steps) do if x == v then return i end end
-        return 1
-      end
-      stepper(col, r[1], r[2], r[3], at, function(i)
-        local v = steps[math.floor(i + 0.5)]
-        if v == nil or v == db().settings[key] then return end
-        db().settings[key] = v
-        if r.onSet then r.onSet(db().settings, v) end
-      end, 1, #steps, 1, function(i) return (r.format or tostring)(steps[i]) end)
-    else
-      local lo = r[5]
-      stepper(col, r[1], r[2], r[3], function() return db().settings[key] or r.default or lo end,
-        function(v) db().settings[key] = math.floor(v * 1e6 + 0.5) / 1e6 end, lo, r[6], r[7], r[8])
-    end
-  end
-  -- the potions: which, and a panel beside the window to change them
-  fn[2] = fn[2] + 1
-  local ry = fy[2]
-  grid(p, 2, ry, FH + 2, fn[2])
-  local potb = Button(p, "Change...", 90, 22, function() O.ShowPanel("potions") end)
-  potb:SetPoint("TOPLEFT", p, "TOPLEFT", CX[2] + CW - 94, ry - 2)
-  Tip(potb, "Potions", POTION_HELP)
-  O.controls.Potions = potb
-  Label(p, "Potions", "GameFontHighlightSmall", CX[2] + 6, ry - 8)
-  O.potionSummary = Cell(p, CX[2] + 60, ry - 8, CW - 160, "LEFT", "GameFontDisableSmall")
-  O.rows[#O.rows + 1] = function()
-    local list = db().settings.potions
-    O.potionSummary:SetText((ns.Profiles and ns.Profiles.PotionText) and ns.Profiles.PotionText(list) or "")
-  end
-  fy[2] = ry - FH - 2
-  -- both in one inset, as the table above
-  local fbottom = math.min(fy[1], fy[2])
-  local finset = try("Frame", p, "InsetFrameTemplate")
-  if finset then finset:SetPoint("TOPLEFT", p, "TOPLEFT", LEFT - 4, FT + 4); finset:SetSize(W + 8, FT - fbottom + 8) end
-  if finset and finset.SetFrameLevel and p.GetFrameLevel then finset:SetFrameLevel(p:GetFrameLevel()) end
 
   -- The Options tab: the rest of the settings. Left, tooltips, items (bag arrows) and the
   -- minimap button; right, your action bars. Defaults and the version at the bottom.
@@ -1917,18 +1266,14 @@ local function Build()
   local RX = CX[2] + 8
   y = TOP
   TooltipSettings(op, LEFT, y)
-  ItemSettings(op, LEFT, y - 130)
-  Header(op, "Minimap", LEFT, y - 188)
-  Check(op, "minimap", LEFT, y - 212, "Show the minimap button",
+  ItemSettings(op, LEFT, y - 82)
+  Header(op, "Minimap", LEFT, y - 140)
+  Check(op, "minimap", LEFT, y - 164, "Show the minimap button",
     "A small Holy Math button on the edge of the minimap: click opens this window, right-click opens it at " ..
     "the Options tab, drag moves it. /hm minimap does the same as this switch.",
     function() return ns.Minimap and ns.Minimap.Shown() end,
     function(v) if ns.Minimap then ns.Minimap.SetShown(v) end end)
   ActionBarSettings(op, RX, y)
-
-  -- the potions: a panel beside the window
-  local potions = O.Panel(frame, "potions", "Potions", COL_W + 28, 300)
-  PotionSettings(potions, 14, -30)
 
   -- Defaults, bottom left, as in the game's own options --------------------------
   local def = Button(op, "Defaults", 110, 22, function()
@@ -1958,114 +1303,64 @@ local function Build()
   O.ShowTab("settings")
 end
 
--- Where your healing comes from: each spell's share of the fight's healing after
--- overheal (Inner Focus's Prayer of Healing with Prayer of Healing; Inspiration on its
--- own), biggest first, the rest as Other.
-function O.FillSplit(base, S)
-  local sp = O.split
-  if not sp then return end
-  for _, r in ipairs(sp.rows) do r.name:SetText(""); r.value:SetText("") end
-  if not (base and base.eff and base.eff > 0) then return end
-  local by, order = {}, {}
-  local function add(key, v)
-    if not v or v <= 0 then return end
-    if not by[key] then by[key] = 0; order[#order + 1] = key end
-    by[key] = by[key] + v
-  end
-  for _, st in ipairs(base.steps or {}) do add(st.key, st.eff) end
-  if base.innerFocus then add("POH", base.innerFocus.eff) end
-  if base.powerInfusion then add("POWERINFUSION", base.powerInfusion.eff) end
-  if base.favor then add(base.favor.key, base.favor.eff) end
-  local fl = S and S.input and S.input.settings.fightLength or 0
-  add("INSPIRATION", (base.inspiration or 0) * fl)
-  table.sort(order, function(a, b) return by[a] > by[b] end)
-  local total = 0
-  for _, k in ipairs(order) do total = total + by[k] end
-  if total <= 0 then return end
-  local n, rest = #sp.rows, 0
-  for i, k in ipairs(order) do
-    local pct = 100 * by[k] / total
-    if i < n or (i == n and #order == n) then
-      sp.rows[i].name:SetText(k == "INSPIRATION" and "Inspiration (tank armor)" or k == "POWERINFUSION" and "Power Infusion" or E.StepSpellName(k))
-      sp.rows[i].value:SetText(string.format("%d%%", pct + 0.5))
-    else
-      rest = rest + pct
-    end
-  end
-  if rest > 0 then
-    sp.rows[n].name:SetText("|cff9d9d9dOther|r")
-    sp.rows[n].value:SetText(string.format("%d%%", rest + 0.5))
-  end
-end
-
 -- Fill in every control and the live result. force: rebuild from the game now.
 function O.Refresh(force)
   if not O.frame then return end
+  local S = ns.State(force)   -- before the rows: they read it too, and it's built once
   for _, f in ipairs(O.rows) do f() end
-  local S = ns.State(force)
-  local w = S and S.weights
-  -- Inspiration's checkbox is greyed out without the talent (then the setting does nothing)
-  for _, r in ipairs(E.FIGHT_ROWS or {}) do
-    local ctl = r.check and r.talent and O.controls[r[1]]
-    if ctl then
-      local has = S and S.t and (S.t[r.talent] or 0) > 0 or false
-      O.hasTalent = O.hasTalent or {}
-      O.hasTalent[r.talent] = has
-      if r.talent == "inspiration" then O.hasInspiration = has end
-      if ctl.SetEnabled then ctl:SetEnabled(has)
-      elseif ctl.Enable then if has then ctl:Enable() else ctl:Disable() end end
-      if ctl.Text and ctl.Text.SetFontObject then
-        ctl.Text:SetFontObject(has and GameFontHighlightSmall or GameFontDisableSmall)
-      end
-    end
-  end
+  local v = S and S.values
   for _, c in ipairs(O.weightCells) do c.name:SetText(""); c.value:SetText(""); c.note:SetText("") end
-  O.FillSplit(w and w.base, S)
-  if not w then
-    O.hps:SetText("")
+  for _, c in ipairs(O.raidCells) do c.name:SetText(""); c.value:SetText("") end
+  if not v then
+    O.spec:SetText("")
     local why = not S and "No data yet."
       or S.st.invalid and InCombatLockdown and InCombatLockdown()
         and "Your stats can't be read in combat. Holy Math fills them in when the fight ends."
       or S.st.invalid and S.info.how.secret
         and "The game hides your stats here (as in a battleground). Holy Math fills them in when it shows them again."
       or S.st.invalid and ("|cffff5050Could not read:|r " .. table.concat(S.info.how.missing, ", "))
-      or "No model at your level yet: no healing spell to fill the fight is known."
-    O.hpsNote:SetText(why)
+      or "No data yet."
+    O.specNote:SetText(why)
     O.result:SetText("")
   else
-    O.hps:SetText(string.format("%d HPS", w.base.ehps + 0.5))
-    O.hpsNote:SetText(string.format("after overheal  -  %d before, in a %d s fight", w.base.hps + 0.5,
-      S.input.settings.fightLength or 0) .. (S.held and "  -  your stats from before (hidden here)" or ""))
-    local h = w.healing ~= 0 and w.healing or 1
+    local raid = S.raid
+    O.spec:SetText(raid.name)
+    O.specNote:SetText("from raid logs, with your talents and buffs" ..
+      (S.held and "  -  your stats from before (hidden here)" or ""))
+    -- (short enough for one line in the note column)
     local NOTE = { MP5 = "mana back every 5 seconds", Intellect = "a bigger mana pool, and crit",
-      -- (short enough for one line in the note column)
-      Spirit = "mana regen, and Spiritual Guidance", Crit = "per 1% on gear", Haste = "per 1% on gear" }
-    for k, v in pairs(E.STAT_NOTES or {}) do NOTE[k] = v end
-    local groups = {
-      { { "MP5", w.mp5 / h }, { "Intellect", w.int / h }, { "Spirit", w.spirit / h } },
-      { { "Crit", w.crit / h }, { "Haste", w.haste / h } },
-    }
-    for _, list in ipairs(groups) do table.sort(list, function(a, b) return a[2] > b[2] end) end
-    O.result:SetText(string.format("Worth in healing power: 1 %s heals as much as %.2f healing power. Crit and haste " ..
-      "per 1%%, as gear gives them. Hover a line for what it means.", groups[1][1][1], groups[1][1][2]))
-    local used = { 0, 0 }
-    for _, c in ipairs(O.weightCells) do
-      used[c.group] = used[c.group] + 1
-      local st = groups[c.group][used[c.group]]
-      if st then
-        c.name:SetText(st[1])
-        c.note:SetText(NOTE[st[1]] or "")
-        local best = used[c.group] == 1
-        c.value:SetText(string.format(best and "|cff40ff40%.2f|r" or "%.2f", st[2]))
-      end
+      Spirit = "mana regen, and Spiritual Guidance" }
+    for k, note in pairs(E.STAT_NOTES or {}) do NOTE[k] = note end
+    local by = { { "MP5", v.mp5 }, { "Intellect", v.int }, { "Spirit", v.spirit } }
+    table.sort(by, function(a, b) return a[2] > b[2] end)
+    local rows = { { "Healing power", 1, "what the others are counted in" } }
+    for _, r in ipairs(by) do rows[#rows + 1] = { r[1], r[2], NOTE[r[1]] } end
+    rows[#rows + 1] = { "Crit", v.crit, "per 1% on gear" }
+    rows[#rows + 1] = { "Haste", v.haste, "per 1% on gear" }
+    for i, c in ipairs(O.weightCells) do
+      c.name:SetText(rows[i][1])
+      c.note:SetText(rows[i][3])
+      c.value:SetText(string.format(i == 2 and "|cff40ff40%.2f|r" or "%.2f", rows[i][2]))
     end
+    local logs = { { "1 mana in your pool", "%.4f", raid.mana }, { "1 MP5, or 1 regen while casting", "%.2f", raid.mp5 },
+      { "1% crit", "%.1f", raid.crit }, { "1% haste", "%.1f", raid.haste },
+      { "1 healing a second from a proc or trinket", "%.2f", 1 / raid.hps },
+      { "Time out of the five-second rule", "%d%%", raid.rested * 100 + 0.5 } }
+    for i, c in ipairs(O.raidCells) do
+      c.name:SetText(logs[i][1])
+      c.value:SetText(string.format(logs[i][2], logs[i][3]))
+    end
+    O.result:SetText(string.format("All in healing power: 1 %s on an item is as good as %.2f healing power. Hover a table for more; " ..
+      "the Math tab shows the sums.", by[1][1], by[1][2]))
   end
-  if O.mathRows then O.FillMath(S) end
+  -- the sheet is filled only while you look at it (ShowTab refreshes when you go to it)
+  O.mathState = S
+  if O.tab == "math" then O.FillMath(S) end
   O.FillYourValues()
 end
 
--- A setting changed: recalculate (item tooltips too) and show it. Slider drags
--- fire many times a second, so the recalculation waits for a short pause.
+-- A setting changed: recalculate (item tooltips too) and show it. Clicks on
+-- the arrows can come fast, so the recalculation waits for a short pause.
 function O.Changed(now)
   ns.MarkDirty()
   if now or not (C_Timer and C_Timer.After) then return O.Refresh(true) end

@@ -2,7 +2,7 @@
      An arrow on the icon of each item in your bags and bank: green and pointing up on an
      item its tooltip calls an Upgrade, red and pointing down on a Downgrade. The verdict is
      the item tooltip's (Tooltips.lua ns.ItemUpgrade): the same items, the same number, the
-     same 0.05 HPS either way. No arrow on what isn't gear for you, what you can't use, a copy
+     same "About equal" (less than 1 healing power either way), which has no arrow. No arrow on what isn't gear for you, what you can't use, a copy
      of what you wear or anything that changes nothing.
 
      Each sits top right in a small dark box with a border in its colour, as AHPrice's bag badges
@@ -19,17 +19,14 @@
      The open bags are looked through four times a second while one is shown; an arrow goes
      the moment its button hides.
 
-     Working out an item runs the model some hundred times, so it is done a little each frame:
-     one item at a time, in a coroutine that puts the work down between the model's runs once
-     the frame's share is used (1 to 3 ms, 15% of the frame, the look through the bags counted
-     in it: the model's E.breathe), only while a bag or the bank is open and never in a fight.
-     What's worked out is kept by link until
+     Working out an item is a sum (its stats times what each is worth to you), so an open bag's
+     items are done a few each frame: one after the other until the frame's share is used (1 to
+     3 ms, 15% of the frame, the look through the bags counted in it), only while a bag or the
+     bank is open and never in a fight. What's worked out is kept by link until
      your state changes (gear, stats, talents, settings); the state is asked for when a bag
      opens and, while one is open, at most every 2 s; until an item is worked out again its
      arrow keeps what it showed. Switched off in the window (Tooltips and minimap:
      db.tooltips.bagArrows).
-     (20 Dec 2026: an item took 20 to 40 ms in one go, so an open bag stuttered for seconds,
-     and again after every fight.)
 ]]--
 
 local ADDON, ns = ...
@@ -296,20 +293,14 @@ end
 local precise = GetTimePreciseSec
 local now = (precise and function() return precise() * 1000 end) or debugprofilestop
   or (os and os.clock and function() return os.clock() * 1000 end)
-local job              -- the item being worked out: { link, co }
-local started, deadline, breaths = 0, 0, 0
-local MOST = 100       -- runs of the model in one frame at most, whatever the clock says
+local started, deadline, done = 0, 0, 0
+local MOST = 50        -- items in one frame at most, whatever the clock says
 -- The frame's share is used: by the clock, or by the count with none (or one set back, as
 -- debugprofilestart does to the game's).
 local function spent()
-  if not now then return breaths >= 30 end
+  if not now then return done >= 10 end
   local t = now()
-  return t >= deadline or t < started or breaths >= MOST
-end
--- Between two runs of the model (its E.breathe): put the work down when the frame's share is used.
-local function breather()
-  breaths = breaths + 1
-  if spent() then coroutine.yield() end
+  return t >= deadline or t < started or done >= MOST
 end
 BA.longest = 0         -- the longest the work kept one frame (ms), for /hm bags and the tests
 
@@ -325,32 +316,22 @@ end
 -- The items in the queue, worked out for budgetMs with your state S, each one's arrow set when
 -- it's done.
 local function work(budgetMs, S)
-  local E = ns.model
   started = now and now() or 0
-  deadline, breaths = started + budgetMs, 0
-  while job or #pending > 0 do
-    if not job then
-      local link = table.remove(pending, 1)
-      queued[link] = nil
-      job = { link = link, co = coroutine.create(function() return ns.ItemUpgradeSliced(link, S) end) }
+  deadline, done = started + budgetMs, 0
+  while #pending > 0 do
+    local link = table.remove(pending, 1)
+    queued[link] = nil
+    local k = ns.ItemUpgrade(link, S)
+    done = done + 1
+    if k == nil then
+      -- not gear for you, or not loaded yet (asked again once the game has it)
+      local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+      local loaded = not info or (select(1, info(link)) ~= nil)
+      k = loaded and 0 or false
     end
-    E.breathe = breather
-    local ok, k = coroutine.resume(job.co)
-    E.breathe = nil
-    if not ok then ns.LogError("itemArrow", k); k = nil end
-    if not ok or coroutine.status(job.co) == "dead" then
-      local link = job.link
-      job = nil
-      if k == nil then
-        -- not gear for you, or not loaded yet (asked again once the game has it)
-        local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-        local loaded = not info or (select(1, info(link)) ~= nil)
-        k = loaded and 0 or false
-      end
-      local was = known[link]
-      known[link], stale[link] = k, nil
-      if was ~= k then mark(link, k) end
-    end
+    local was = known[link]
+    known[link], stale[link] = k, nil
+    if was ~= k then mark(link, k) end
     if spent() then break end
   end
   if now then BA.longest = math.max(BA.longest, now() - started) end
@@ -369,7 +350,7 @@ function BA.Refresh() wantPass = true; if frame then BA.Tick(0) end end
 
 -- Nothing to work out: what was queued is asked for again when it shows.
 local function idle()
-  if job or #pending > 0 then job, pending, queued = nil, {}, {} end
+  if #pending > 0 then pending, queued = {}, {} end
 end
 
 -- Your state for the arrows: asked for (read again when your buffs or gear changed) when a bag
@@ -384,7 +365,7 @@ local function stateFor(ask)
     S = ns.StateNow and ns.StateNow()
   end
   if S ~= lastState then
-    lastState, job, asked = S, nil, true
+    lastState, asked = S, true
     for link in pairs(known) do stale[link] = true end
     for _, s in ipairs(BA.slots) do if s.link then want(s.link) end end
   end
@@ -419,7 +400,7 @@ function BA.Tick(elapsed)
   -- in a fight the arrows keep what they showed
   if ns.Fighting and ns.Fighting() then return end
   local S, asked = stateFor()
-  if not (job or #pending > 0) or not S then return end
+  if #pending == 0 or not S then return end
   -- 15% of the frame, 1 to 3 ms, less what the look through the bags and your state took of it
   -- (the frame a bag opens: all of it)
   local budget = math.max(1, math.min(3, elapsed * 150))
@@ -429,8 +410,6 @@ function BA.Tick(elapsed)
   elseif looked or asked then
     return
   end
-  -- a new state's own result (S.base: one run of the model) is a frame's work
-  if rawget(S, "base") == nil then local _ = S.base; return end
   work(budget, S)
 end
 
@@ -467,9 +446,7 @@ end
 function BA.Flush()
   BA.Pass()
   local S = stateFor(true)
-  if S and S.base then
-    while job or #pending > 0 do work(1e9, S) end
-  end
+  if S then while #pending > 0 do work(1e9, S) end end
   BA.Pass()
 end
 

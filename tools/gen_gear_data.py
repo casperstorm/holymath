@@ -242,9 +242,9 @@ def buff_value(sid):
         elif t == "E_HEAL" and e["target"] == TARGET_ALLY:
             v["heal"] = v.get("heal", 0) + bp
         elif a == "A_MOD_POWER_COST_SCHOOL" and bp < 0:
+            # every cast while it's up, Robes of Insight's too: raid logs show each cast of its 12 s
+            # about 185 mana cheaper, though its row reads as if the next spell used it up
             v["cost"] = v.get("cost", 0) - bp
-            if sp["chance"]:
-                v["n"] = 1       # the buff procs off (is used up by) the next spell: one cast (Robes of Insight)
     if "heal" in v and "mana" in v:
         del v["heal"]    # one target for both (Major Recombobulator): on yourself, for the mana
     return v
@@ -609,7 +609,8 @@ for i in range(0, len(rows), 2):
 w("  },")
 w("}")
 w("-- Holy Math has models for priests and paladins: another class leaves the rows unread (and lets them go);")
-w("-- each keeps the items it can wear")
+w("-- in the game each keeps the items it can wear that belong to a set or have an effect: all the addon")
+w("-- reads since the Gear tab went. Outside it (tests, tools) every item is there")
 w("local class = UnitClass and select(2, UnitClass(\"player\"))")
 w("local bit = ({ PRIEST = 1, PALADIN = 2 })[class or \"\"]")
 w("if ns and class and not bit then D.rows = nil; return D end")
@@ -617,7 +618,7 @@ w("local SLOTS = { %s }" % ", ".join(lua(x) for x in SLOT_CODE))
 w("local PROFS = { %s }" % ", ".join(lua(x) for x in PROF_CODE))
 w("-- the rows as tables, once at load")
 w("D.items = {}")
-w("for _, r in ipairs(D.rows) do if not (ns and bit) or r[21] % (bit * 2) >= bit then")
+w("for _, r in ipairs(D.rows) do if not (ns and bit) or (r[21] % (bit * 2) >= bit and (r[10] ~= 0 or r[23])) then")
 w("  local stats = {}")
 w("  for j, k in ipairs({ \"healing\", \"int\", \"spirit\", \"mp5\", \"critR\", \"hasteR\" }) do")
 w("    if r[13 + j] ~= 0 then stats[k] = r[13 + j] end")
