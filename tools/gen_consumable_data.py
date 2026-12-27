@@ -38,6 +38,27 @@ import sys
 
 root = sys.argv[1]
 d = json.load(open(os.path.join(root, "assets/database/db.json")))
+
+
+def flat(x):
+    """wowsims keeps stats and pseudoStats in a row's unitStats since Dec 2026 (before: on the row itself),
+    and an enchant's formula in recipeItemIds (before: itemId)."""
+    u = x.get("unitStats") or {}
+    for k in ("stats", "pseudoStats"):
+        if u.get(k) and not x.get(k):
+            x[k] = u[k]
+    if x.get("recipeItemIds") and not x.get("itemId"):
+        x["itemId"] = x["recipeItemIds"][0]
+    return x
+
+
+for c in d["consumables"]:
+    flat(c)
+    if c.get("temporaryEnchant"):
+        flat(c["temporaryEnchant"])
+for e in d["enchants"]:
+    flat(e)
+
 PRIEST, PALADIN = 5, 2
 # the classes Holy Math has a model for: a row's "cls" is a mask of those that can use it
 CLASS_BITS = {PRIEST: 1, PALADIN: 2}

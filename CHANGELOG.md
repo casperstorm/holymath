@@ -1,5 +1,13 @@
 # Holy Math
 
+## 2.14.0
+
+- **A new tab: Enchants & consumables.** What to put on each piece of gear and what to use in a raid, one pick a row, for your spec: Holy Priest, Discipline Priest or Holy Paladin. Each row shows only what to get and whether you have it: a tick, the healing power you'd gain, or that it's in your bags. Hover a row for what it's worth and what to take instead; shift-click links the item.
+  - **The pick is what's worth the most**, by the raid logs' stat values. When two are about equal, it's the one more healers in 23,617 raid boss kills use.
+  - **Shoulders and cloaks** have no enchant that heals, so any enchant there gets the tick.
+  - **As in a raid:** a crit elixir's intellect and spirit don't count, because Arcane Intellect and Divine Spirit override them.
+- **More enchants known:** Arcanum of Rapidity (1% haste), Enchant Weapon - Healing Power (+55), Enchant Shield - Critical Strike, and Excellent Spirit and Superior Intellect on an off hand. Item tooltips count them too.
+
 ## 2.13.0
 
 - **Gear is valued with real raid kills.** What a stat on gear is worth now comes from raid boss kills on Warcraft Logs (December 2026): what it was worth to healers of your spec as they really played. There is a table each for Holy Priest, Discipline Priest and Holy Paladin, and your spec is read from your talents. Your own talents, race and buffs still decide what an item gives you. It's made for raids; dungeons aren't in it.

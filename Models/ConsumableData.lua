@@ -1,5 +1,5 @@
 --[[ Holy Math - Models/ConsumableData.lua  (GENERATED - do not edit by hand)
-     Made by tools/gen_consumable_data.py from wowsims/forever, commit 9c85adb40121dd3c65b81ba3be16a01513298747 2026-12-13.
+     Made by tools/gen_consumable_data.py from wowsims/forever, commit 98b4a38efcd3cfe77dc5c8004c21ad26121eb413 2026-12-27.
      The flasks, elixirs, food, drinks, weapon oils and other buffs a healing priest or paladin gets
      something from in WoW: Forever, each in the row of what doesn't stack with it. What another item
      of its row beats in every stat at the same or a lower level is hidden (kept to see you have it).
@@ -10,7 +10,7 @@
 
 local _, ns = ...
 local D = {
-  source = "wowsims/forever 9c85adb40121dd3c65b81ba3be16a01513298747 2026-12-13",
+  source = "wowsims/forever 98b4a38efcd3cfe77dc5c8004c21ad26121eb413 2026-12-27",
   -- the rows, in order: one of each can be up at once
   rows = { "flask", "elixirHeal", "elixirMp5", "elixirCrit", "elixirHealth", "food", "rum", "zanza", "oil" },
   -- id, name, required level, row, then healing, intellect, spirit, MP5, spell crit %, maximum mana, the
@@ -109,6 +109,7 @@ local D = {
     {1483,11622,15340,"Lesser Arcane Amalgamation (+150 mana)","head",0,0,0,0,0,150,0,"",0,3},
     {1509,11648,15404,"Lesser Arcane Amalgamation (+8 intellect)","head",0,8,0,0,0,0,0,"",0,3},
     {1510,11649,15406,"Lesser Arcane Amalgamation (+8 spirit)","head",0,0,8,0,0,0,0,"",0,3},
+    {2543,18329,22840,"Arcanum of Rapidity","head",0,0,0,0,0,0,1,"",0,3},
     {2544,18330,22844,"Arcanum of Focus","head",8,0,0,0,0,0,0,"",0,3},
     {8218,249502,1249057,"Enchant Necklace - Spell Power","neck",6,0,0,0,0,0,0,"",1,3},
     {8219,249503,1249058,"Enchant Necklace - Healing Power","neck",11,0,0,0,0,0,0,"",0,3},
@@ -149,6 +150,7 @@ local D = {
     {1483,11622,15340,"Lesser Arcane Amalgamation (+150 mana)","legs",0,0,0,0,0,150,0,"",0,3},
     {1509,11648,15404,"Lesser Arcane Amalgamation (+8 intellect)","legs",0,8,0,0,0,0,0,"",0,3},
     {1510,11649,15406,"Lesser Arcane Amalgamation (+8 spirit)","legs",0,0,8,0,0,0,0,"",0,3},
+    {2543,18329,22840,"Arcanum of Rapidity","legs",0,0,0,0,0,0,1,"",0,3},
     {2544,18330,22844,"Arcanum of Focus","legs",8,0,0,0,0,0,0,"",0,3},
     {8482,252436,1254742,"Mystic Medium Armor Kit","legs",2,0,0,0,0,0,0,"",1,3},
     {8485,252452,1254750,"Mystic Heavy Armor Kit","legs",4,0,0,0,0,0,0,"",1,3},
@@ -160,6 +162,8 @@ local D = {
     {8485,252452,1254750,"Mystic Heavy Armor Kit","feet",4,0,0,0,0,0,0,"",1,3},
     {8489,252462,1254767,"Mystic Thick Armor Kit","feet",5,0,0,0,0,0,0,"",1,3},
     {8492,252487,1254770,"Mystic Rugged Armor Kit","feet",6,0,0,0,0,0,0,"",0,3},
+    {2504,18259,22749,"Enchant Weapon - Spell Power","weapon",30,0,0,0,0,0,0,"",1,3},
+    {2505,18260,22750,"Enchant Weapon - Healing Power","weapon",55,0,0,0,0,0,0,"",0,3},
     {2567,19448,23803,"Enchant Weapon - Mighty Spirit","weapon",0,0,22,0,0,0,0,"",0,3},
     {2568,19449,23804,"Enchant Weapon - Mighty Intellect","weapon",0,22,0,0,0,0,0,"",0,3},
     {8216,249479,1248757,"Enchant Weapon - Insight","weapon",0,0,0,0,0,0,0,"insight",0,3},
@@ -168,6 +172,8 @@ local D = {
     {851,11038,13380,"Enchant 2H Weapon - Lesser Spirit","twohand",0,0,5,0,0,0,0,"",1,3},
     {1903,16255,20035,"Enchant 2H Weapon - Major Spirit","twohand",0,0,9,0,0,0,0,"",1,3},
     {1904,16249,20036,"Enchant 2H Weapon - Major Intellect","twohand",0,9,0,0,0,0,0,"",1,3},
+    {2504,18259,22749,"Enchant Weapon - Spell Power","twohand",30,0,0,0,0,0,0,"",1,3},
+    {2505,18260,22750,"Enchant Weapon - Healing Power","twohand",55,0,0,0,0,0,0,"",1,3},
     {2567,19448,23803,"Enchant Weapon - Mighty Spirit","twohand",0,0,22,0,0,0,0,"",0,3},
     {2568,19449,23804,"Enchant Weapon - Mighty Intellect","twohand",0,22,0,0,0,0,0,"",0,3},
     {7662,274394,1219580,"Enchant 2H Weapon - Spellblasting","twohand",65,0,0,0,0,0,0,"",1,3},
@@ -175,11 +181,14 @@ local D = {
     {8212,249526,1248636,"Enchant 2H Weapon - Mighty Healing Power","twohand",100,0,0,0,0,0,0,"",0,3},
     {8216,249479,1248757,"Enchant Weapon - Insight","twohand",0,0,0,0,0,0,0,"insight",0,3},
     {8217,249481,1248805,"Enchant Weapon - Revelation","twohand",0,0,0,0,0,0,0,"revelation",0,3},
+    {7659,274391,1219577,"Enchant Off-Hand - Superior Intellect","offhand",0,9,0,0,0,0,0,"",0,3},
+    {7660,274392,1219578,"Enchant Off-Hand - Excellent Spirit","offhand",0,0,12,0,0,0,0,"",0,3},
     {7661,274393,1219579,"Enchant Off-Hand - Wisdom","offhand",0,6,5,0,0,0,0,"",0,3},
     {255,0,13485,"Enchant Shield - Lesser Spirit","shield",0,0,3,0,0,0,0,"",1,3},
     {851,0,13659,"Enchant Shield - Spirit","shield",0,0,5,0,0,0,0,"",1,3},
     {907,0,13905,"Enchant Shield - Greater Spirit","shield",0,0,7,0,0,0,0,"",1,3},
     {1890,16222,20016,"Enchant Shield - Superior Spirit","shield",0,0,9,0,0,0,0,"",0,3},
+    {7664,274400,1220623,"Enchant Shield - Critical Strike","shield",0,0,0,0,1,0,0,"",0,3},
   },
 }
 -- Holy Math has models for priests and paladins: another class leaves the rows unread; each keeps its own

@@ -9,6 +9,7 @@ The maths behind a healing **priest** or **Holy Paladin** in **World of Warcraft
 - **Spell tooltips:** the expected heal, heal per mana and per second for every rank you know, and which rank is the most efficient. A downranked rank says what it really heals. Hold Shift for the math (base heal, healing power, talents, crits, overheal) and every rank side by side.
 - **Action bars:** numbers on the buttons of your healing spells, for the rank on the button: expected heal, heal per mana, heal per second and casts until you run out of mana, each in its own colour and corner (clear of the keybind) and each switched on or off on the Options tab. The heal per mana turns green on your most efficient rank and orange on a downranked one. Works with Blizzard's bars, Bartender4, ElvUI and Dominos.
 - **Stat values:** what intellect, spirit, MP5, crit and haste on gear are worth to you in a raid, in healing power.
+- **Enchants & consumables:** what to put on your gear and use in raids for your spec, one pick a row. Hover for what it is worth in healing power and what to take instead.
 - **Math tab:** every number worked out step by step, with your own stats in it. Click a value to type your own.
 
 Everything follows your gear, buffs, talents and settings, worked out only when something needs it and never in a fight, so it stays out of the way in raids. For gear there is nothing to set up: your spec (Holy Priest, Discipline Priest or Holy Paladin) is read from your talents. It is made for raids; dungeons are not in it.
@@ -33,6 +34,8 @@ Click the minimap button (or type `/hm`) to open the window. Right-click the but
 | `/hm reset` | undo every value you typed on the Math tab |
 
 **Stats tab:** your spec, what each stat on gear is worth to you, the raid logs' own values it comes from. It is only about gear: what your spell numbers count with (overheal per spell, Prayer of Mending bounces, people reached by group heals; for a paladin the share of heals on their Oath of Light target and how many people Light's Vigil reaches) is set on the Math tab.
+
+**Enchants & consumables tab:** one pick a slot and one a kind of consumable, best by worth (the more used one when two are about equal), with a tick when you have it on. Hover a row for its worth and the alternatives.
 
 **Math tab:** every number step by step (see above).
 

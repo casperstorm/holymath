@@ -1978,7 +1978,7 @@ do
   -- the settings: all on the Options tab (your fight, potions, tooltips, action bars); potions in a panel
   local tabNames = {}
   for _, t in ipairs(O.tabs) do tabNames[#tabNames + 1] = t.text or (t.label and t.label.text) or "?" end
-  expect(table.concat(tabNames, ",") == "Stats,Math,Options", "three tabs: Stats, Math, Options (" .. table.concat(tabNames, ",") .. ")")
+  expect(table.concat(tabNames, ",") == "Stats,Enchants & consumables,Math,Options", "four tabs (" .. table.concat(tabNames, ",") .. ")")
   local function onPane(c, pane)
     local f = c
     while f do if f == pane then return true end; f = f.parent end
@@ -2053,6 +2053,107 @@ do
   ns.MarkDirty()
   SlashCmdList.HOLYMATH("")
   expect(not O.frame:IsShown(), "/hm again closes it")
+end
+
+-- Enchants & consumables tab ----------------------------------------------------
+do
+  local O = ns.Options
+  local realInv, realAuras, realWeapon = GetInventoryItemLink, C_UnitAuras.GetAuraDataByIndex, GetWeaponEnchantInfo
+  local realTwo, realSlots = ns.Game.TwoHanderEquipped, ns.Game.SlotsFor
+  local function bare(fs) return ((fs.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+  local on, wearing, oil = {}, {}, nil
+  GetInventoryItemLink = function(_, slot) return wearing[slot] and "|Hitem:1001:" .. wearing[slot] .. ":|h" or nil end
+  C_UnitAuras.GetAuraDataByIndex = function(_, i) return on[i] and { name = "x", spellId = on[i], points = {} } or nil end
+  GetWeaponEnchantInfo = function() if oil then return true, 1000, 0, oil end return false end
+  ns.Game.SlotsFor = function(link) if link:find("1001") then return { 17 }, "INVTYPE_HOLDABLE" end return realSlots(link) end
+  if not O.frame:IsShown() then SlashCmdList.HOLYMATH("") end
+  O.useNote.text = nil
+  O.ShowTab("settings"); O.Changed(true)
+  expect(O.useNote.text == nil, "Enchants & consumables: nothing worked out while the tab is closed")
+  O.ShowTab("use")
+  expect(O.panes.use.shown and not O.panes.settings.shown and not O.panes.math.shown, "... shows its own page")
+  expect(bare(O.useNote):find("from raid logs"), "... says where it comes from (" .. bare(O.useNote) .. ")")
+  local function dump(c)
+    for _, cell in ipairs(O.useCells[c]) do
+      realprint(string.format("    %-14s %-38s %s", bare(cell.slot), bare(cell.name), bare(cell.you)))
+    end
+  end
+  dump(1); dump(2)
+  local full = 0
+  for c = 1, 2 do for _, cell in ipairs(O.useCells[c]) do
+    if bare(cell.slot) ~= "" and bare(cell.name) ~= "" and cell.icon.texture then full = full + 1 end
+  end end
+  expect(full == 22, "... all 22 rows filled, each with an icon (" .. full .. ")")
+  local function at(c, name) for _, cell in ipairs(O.useCells[c]) do if bare(cell.slot) == name then return cell end end end
+  expect(at(1, "Wrist").you.text == "" and not bare(O.useFoot):find("to gain"), "... no items on: nothing to gain")
+  -- bracers without an enchant, boots with the best, a flask in the bags, an oil on the weapon
+  wearing = { [15] = 903, [3] = 999999, [9] = 0, [8] = at(1, "Feet").hit.row.best.it.id }
+  local flask, food = at(2, "Flask").hit.row.best.it, at(2, "Food or tea").hit.row.best.it
+  ownedItems[flask.id] = true
+  on, oil = { food.aura }, at(2, "Weapon oil").hit.row.best.it.aura
+  O.Changed(true)
+  local wrist = at(1, "Wrist")
+  expect(bare(wrist.you) == string.format("+%.1f", wrist.hit.row.best.d), "... bracers with no enchant: all of it to gain (" .. bare(wrist.you) .. ")")
+  expect((at(1, "Feet").you.text or ""):find("ReadyCheck"), "... the best on your boots: a tick")
+  expect((at(1, "Back").you.text or ""):find("ReadyCheck") and (at(1, "Shoulders").you.text or ""):find("ReadyCheck"),
+    "... any enchant on your cloak and shoulders (nothing there heals): a tick")
+  expect(bare(at(2, "Flask").you) == "bags", "... the flask is in your bags")
+  expect(at(2, "Food or tea").you.text:find("ReadyCheck") and at(2, "Weapon oil").you.text:find("ReadyCheck"), "... the food and the oil you have on: a tick")
+  expect(bare(O.useFoot):find("^%+24 healing power to gain"), "... the line under it adds up what's to gain (" .. bare(O.useFoot):sub(1, 40) .. ")")
+  -- secret aura ids (a fight): left out, no error
+  issecretvalue = function(v) return v == food.aura end
+  O.Changed(true)
+  expect(not (at(2, "Food or tea").you.text or ""):find("ReadyCheck"), "... an aura the game hides counts as not seen")
+  issecretvalue = nil
+  -- every row's hover
+  local short, shares = 0, 0
+  for c = 1, 2 do for _, cell in ipairs(O.useCells[c]) do
+    GameTooltip.lines = {}
+    cell.hit.scripts.OnEnter(cell.hit)
+    if #GameTooltip.lines < 2 then short = short + 1 end
+    if table.concat(GameTooltip.lines, " "):find("top 25") then shares = shares + 1 end
+    cell.hit.scripts.OnLeave(cell.hit)
+  end end
+  expect(short == 0 and shares == 0 and not bare(O.useFoot):find("25"), "... every row has a hover, and no shares from the logs")
+  GameTooltip.lines = {}
+  wrist.hit.scripts.OnEnter(wrist.hit)
+  for _, l in ipairs(GameTooltip.lines) do realprint("    tip: " .. tostring(l)) end
+  expect((GameTooltip.lines[2] or ""):find("Healing Power|r = |cffffd100%+24.0 healing power") and (GameTooltip.lines[3] or ""):find("instead")
+    and (GameTooltip.lines[4] or ""):find("Superior Spirit"), "... the pick with its worth, then the alternatives")
+  -- shift-click: the game's own link, and nothing when the game has none
+  local sent
+  local realInfo, realMod, realInsert = GetItemInfo, IsModifiedClick, ChatEdit_InsertLink
+  IsModifiedClick = function(k) return k == "CHATLINK" end
+  ChatEdit_InsertLink = function(l) sent = l; return true end
+  GetItemInfo = function(id) return "Flask", "|Hitem:" .. id .. "|h[Flask]|h" end
+  local f = at(2, "Flask").hit
+  f.scripts.OnClick(f)
+  expect(sent == "|Hitem:" .. flask.id .. "|h[Flask]|h", "... shift-click links the item")
+  sent = nil
+  GetItemInfo = function() return nil end
+  f.scripts.OnClick(f)
+  expect(sent == nil, "... nothing to link when the game hasn't the item yet")
+  GetItemInfo, IsModifiedClick, ChatEdit_InsertLink = realInfo, realMod, realInsert
+  -- a two-hander: its own enchants, no off hand
+  ns.Game.TwoHanderEquipped = function() return true end
+  O.Changed(true)
+  local off = O.useCells[1][11]
+  local mighty
+  for _, e in ipairs(at(1, "Weapon").hit.row.list) do if e.it.name == "Enchant 2H Weapon - Mighty Healing Power" then mighty = e end end
+  expect(mighty and mighty.d == 100 and bare(off.name):find("two%-hander") and off.hit.row == nil and not off.icon.shown,
+    "... a two-hander: Mighty Healing Power among its enchants, and no off hand")
+  ns.Game.TwoHanderEquipped = realTwo
+  -- no stats yet
+  O.FillUse(nil)
+  expect(bare(O.useNote):find("No stats yet") and bare(O.useCells[1][1].name) == "" and O.useFoot.text == "", "... no stats yet: it says so, the rows empty")
+  O.ShowTab("consumables")
+  expect(O.tab == "use" and bare(O.useCells[1][1].name) ~= "", "... the old Consumables tab's key opens it")
+  expect(not next(ns.errors or {}), "... no errors")
+  ownedItems[flask.id] = nil
+  GetInventoryItemLink, C_UnitAuras.GetAuraDataByIndex, GetWeaponEnchantInfo = realInv, realAuras, realWeapon
+  ns.Game.SlotsFor = realSlots
+  O.ShowTab("settings"); O.Changed(true)
+  O.frame:Hide()
 end
 
 -- Tabs: Your spells, Tooltips -------------------------------------------------
@@ -2729,7 +2830,7 @@ do
     coreO.scripts.OnEvent(coreO, "PLAYER_LOGIN")
     local O = nsO.Options
     SlashCmdList.HOLYMATH("")
-    for _, tab in ipairs({ "math", "options", "settings" }) do O.ShowTab(tab) end
+    for _, tab in ipairs({ "use", "math", "options", "settings" }) do O.ShowTab(tab) end
     printed = {}
     for _, c in ipairs({ "show", "check", "dump", "bags", "profile" }) do SlashCmdList.HOLYMATH(c) end
     GameTooltip.lines = {}; GameTooltip.fpLink = nil; GameTooltip.fakeLink = "|Hitem:1002:0:|h"
@@ -2857,6 +2958,9 @@ do
   expect(hs:find("Your spells") and hs:find("What a stat is worth: Holy Paladin") and not hs:find("The fight"), "paladin: the Math tab works it out (" .. hs:sub(1, 120) .. ")")
   O.ShowTab("options")
   expect(O.panes.options.shown and O.controls.tipItems, "paladin: the Options tab")
+  O.ShowTab("use")
+  expect(O.useNote.text:find("^Holy Paladin") and O.useCells[1][5].name.text == "Major Intellect" and O.useCells[2][1].name.text == "Flask of Distilled Wisdom",
+    "paladin: the Enchants & consumables tab")
   O.ShowTab("settings")
   printed = {}
   SlashCmdList.HOLYMATH("show")
@@ -2924,6 +3028,10 @@ for _, build in ipairs({
   local O = nsP.Options
   O.ShowTab("math")
   expect(O.mathRows and #O.mathRows > 10, tag .. ": the Math tab")
+  O.ShowTab("use")
+  local above = 0
+  for _, row in ipairs(O.usePicks.consumables) do for _, e in ipairs(row.list) do if (e.it.lvl or 1) > 42 then above = above + 1 end end end
+  expect(O.useCells[1][9].hit.row.best and above == 0, tag .. ": the Enchants & consumables tab, nothing above your level")
   O.ShowTab("options")
   expect(O.panes.options.shown, tag .. ": the Options tab")
   O.ShowTab("settings")

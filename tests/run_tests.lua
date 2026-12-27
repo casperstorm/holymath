@@ -2285,8 +2285,9 @@ do
     ench("Enchant 2H Weapon - Mighty Healing Power", "twohand") and not ench("Enchant 2H Weapon - Mighty Healing Power", "weapon")
     and ench("Enchant Weapon - Insight", "weapon").proc == "insight" and ench("Enchant Weapon - Insight", "twohand")
     and ench("Enchant Weapon - Revelation", "weapon").proc == "revelation")
-  ok("not out yet or with no source: +55 healing weapon (phase 2), Law of Nature, gloves +35 healing, Grand Sorcerer",
-    not ench("Enchant Weapon - Healing Power") and not ench("Enchant Shield - Law of Nature")
+  ok("+55 healing on a one-hander (drops in the raids; raiders in the logs wear it)", ench("Enchant Weapon - Healing Power", "weapon").stats.healing == 55)
+  ok("not out yet or with no source: Law of Nature, gloves +35 healing, Grand Sorcerer",
+    not ench("Enchant Shield - Law of Nature")
     and not ench("Enchant Gloves - Healing Power") and not ench("Enchant Weapon - Grand Sorcerer"))
   ok("the Libram arcanums go on head and legs, told apart by what they give",
     ench("Lesser Arcane Amalgamation (+8 spirit)", "head") and ench("Lesser Arcane Amalgamation (+8 spirit)", "legs")
@@ -2379,7 +2380,7 @@ do
   local climbs = true
   for i = 2, #xs do if iy[i] <= iy[i - 1] then climbs = false end end
   ok(string.format("... Insight climbs with spirit (%.1f to %.1f); Revelation hardly moves (%.1f to %.1f)", iy[1], iy[#xs], ry[1], ry[#xs]),
-    climbs and iy[#xs] - iy[1] > 10 and math.abs(ry[#xs] - ry[1]) < 0.3 * ry[1] and #cv.series == 4 and cv.series[1].it.proc == "insight")
+    climbs and iy[#xs] - iy[1] > 10 and math.abs(ry[#xs] - ry[1]) < 0.3 * ry[1] and #cv.series == 5 and cv.series[1].it.proc == "insight")
   local two = CR.EnchantCurve({ E = E, D = C, S = S0, row = "twohand", xs = { now } })
   near("... a two-hander: Mighty Healing Power as the list has it", ys(two, "Enchant 2H Weapon - Mighty Healing Power")[1],
     val("twohand", "Enchant 2H Weapon - Mighty Healing Power"), 1e-6)
@@ -2393,7 +2394,8 @@ do
   ok(string.format("... the same lines with Mighty Intellect on your weapon (off by %.2f at most)", worst), worst < 0.6)
   -- the row's order: one that beats yours comes first (Revelation on the weapon, Insight better)
   local rv = CR.RankEnchants({ E = E, D = C, S = S0, ids = { [16] = 8217 }, only = "weapon" })
-  local w1, w2 = rv.rows[1].items[1], rv.rows[1].items[2]
+  local w1, w2 = rv.rows[1].items[1]
+  for _, w in ipairs(rv.rows[1].items) do if w.worn then w2 = w end end
   ok(string.format("Revelation on your weapon: Insight first (+%.1f over it), then Revelation (%.1f)", w1.d, w2.d),
     #rv.rows == 1 and w1.it.proc == "insight" and w1.d > 0 and w2.worn and w2.it.proc == "revelation" and w1.over > w2.over)
   -- Revelation on a priest (Mercy's raid log, 17 Dec 2026): shields neither roll it nor use it,
@@ -2595,6 +2597,139 @@ do
   for _, s in ipairs(c.steps) do per = per + s.casts / c.fl * 60 end
   for _, n in pairs(RV.TABLE.HOLY.casts) do want = want + n end
   near("the casts a minute add up to the logs'", per, want, 1e-9)
+end
+
+print("-- Enchants & consumables tab: what to use (Models/Picks.lua) and what raiders use (Models/RaidUse.lua)")
+do
+  local function ok(label, cond) near(label, cond and 1 or 0, 1) end
+  local RV, D, CR = dofile("Models/RaidValues.lua"), dofile("Models/ConsumableData.lua"), dofile("Models/ConsumableRank.lua")
+  local U, P = dofile("Models/RaidUse.lua"), dofile("Models/Picks.lua")
+  local Pal = dofile("Models/Paladin.lua")
+  -- the shares are shares, and point at things we know
+  local known, spells = {}, {}
+  for _, e in ipairs(D.enchants) do known[e.id] = true end
+  for _, o in ipairs(U.OTHER) do known[o[1]] = true end
+  for _, row in pairs(D.byRow) do for _, c in ipairs(row) do if c.aura then spells[c.aura] = true end end end
+  local bad, n = {}, 0
+  local function share(t, what) n = n + 1; if not (t[1] >= 0 and t[1] <= 100 and t[2] >= 0 and t[2] <= 100) then bad[#bad + 1] = what end end
+  for spec, u in pairs(U.SPECS) do
+    for slot, list in pairs(u.enchants) do
+      local all, top = 0, 0
+      for id, t in pairs(list) do
+        share(t, spec .. " " .. slot .. " " .. id); all, top = all + t[1], top + t[2]
+        if not known[id] and t[2] > 3 then bad[#bad + 1] = spec .. " " .. slot .. ": enchant " .. id .. " unknown" end
+      end
+      if all > 100.5 or top > 100.5 then bad[#bad + 1] = spec .. " " .. slot .. " adds up to " .. all .. " / " .. top end
+    end
+    for id, t in pairs(u.buffs) do share(t, spec .. " buff " .. id); if not spells[id] and t[2] > 3 then bad[#bad + 1] = "buff " .. id .. " unknown" end end
+    for id, t in pairs(u.casts) do share(t, spec .. " cast " .. id) end
+    share(u.crit, spec .. " crit")
+  end
+  ok(string.format("raid logs' shares: %d of them, all 0 to 100%%, a slot never over 100%%, every enchant and buff that more than 3%% have is known (%s)", n, table.concat(bad, "; ")), #bad == 0 and n > 100)
+
+  -- a raider of each spec
+  local function state(E, talents, int, spirit, crit)
+    local set = E.copy(E.DEFAULTS.settings)
+    local inp = { level = 60, talents = talents, buffs = { kings = true }, consumables = {}, race = { troll = true }, settings = set, regenPerSpirit = 0.625 }
+    for k in pairs(E.TALENT_NAMES) do talents[k] = talents[k] or 0 end
+    local st = { level = 60, healing = 600, int = int, spirit = spirit, crit = crit, haste = 0, critMulti = 1.5, manaPool = 9000,
+                 oocRegen = 250, combatRegen = 125, mp5 = 60, healingFromSpirit = 0 }
+    local S = { st = st, input = inp, t = E.Talents(talents) }
+    S.raid = RV.For(E, inp)
+    S.values, S.casts = RV.Values(E, inp, S.raid), RV.Casts(E, st, S.t, set, S.raid)
+    return S
+  end
+  local holy = state(E, { twinDisciplines = 5, meditation = 3, mentalAgility = 5, improvedPWS = 3, holySpecialization = 5, divineFury = 5,
+    inspiration = 3, spiritualGuidance = 5, spiritualHealing = 5, prayerOfMending = 1 }, 370, 381, 0.12)
+  local disc = state(E, { twinDisciplines = 5, meditation = 3, mentalAgility = 5, mentalStrength = 5, improvedPWS = 3, penance = 1, divineAegis = 3,
+    powerInfusion = 1, soulWarding = 2, holySpecialization = 5, divineFury = 5 }, 369, 372, 0.12)
+  local pala = state(Pal, { healingLight = 3, reverence = 3, illumination = 5, holyPower = 5, divineIntellect = 5, holyShock = 1, oathOfLight = 1 }, 309, 255, 0.2)
+  ok("three specs: " .. holy.raid.name .. ", " .. disc.raid.name .. ", " .. pala.raid.name,
+    holy.raid == RV.TABLE.HOLY and disc.raid == RV.TABLE.DISC and pala.raid == RV.TABLE.PALADIN)
+  local function by(list) local t = {}; for _, r in ipairs(list) do t[r.key] = r end; return t end
+  local function ench(mdl, S, ids, main, off)
+    return by(P.Enchants({ E = mdl, D = D, U = U, RV = RV, CR = CR, S = S, ids = ids or {}, main = main or "weapon", off = off or "offhand" }))
+  end
+  local function cons(mdl, S, auras, oil) return by(P.Consumables({ E = mdl, D = D, U = U, RV = RV, CR = CR, S = S, auras = auras or {}, oil = oil })) end
+  local h, d, pl = ench(E, holy), ench(E, disc), ench(Pal, pala, nil, nil, "shield")
+  local hc, dc = cons(E, holy), cons(E, disc)
+  local function best(row) return P.Short(row.best.it.name) end
+  local function is(what, row, name) ok(string.format("%s: %s (%.1f)", what, best(row), row.best.d), best(row) == name) end
+  is("Holy, weapon", h.weapon, "Insight")
+  is("Holy, two-hander", ench(E, holy, nil, "twohand").weapon, "Mighty Healing Power")
+  is("Holy, chest", h.chest, "Major Intellect")
+  is("Holy, bracers", h.wrist, "Healing Power")
+  is("Disc, head (haste is worth the most to Disc)", d.head, "Arcanum of Rapidity")
+  is("Disc, weapon (Revelation about equal, Insight more worn)", d.weapon, "Insight")
+  is("Paladin, shield", pl.offhand, "Critical Strike")
+  is("flask", hc.flask, "Flask of Distilled Wisdom")
+  is("potion", hc.potion, "Major Mana Potion")
+
+  -- every row: best first, the pick the best or about equal to it and then the more used
+  local wrong = {}
+  for _, rows in ipairs({ h, d, pl, hc, dc, cons(Pal, pala) }) do
+    for key, row in pairs(rows) do
+      local top = row.list[1]
+      if not top then wrong[#wrong + 1] = key .. " empty" else
+        for i = 2, #row.list do if row.list[i].d > row.list[i - 1].d + 1e-6 then wrong[#wrong + 1] = key .. " order" end end
+        if row.best ~= top and not (P.Even(RV, top.d, row.best.d) and row.best.use and row.best.use[2] > (top.use and top.use[2] or 0)) then
+          wrong[#wrong + 1] = key .. " pick"
+        end
+      end
+    end
+  end
+  ok("every row has a pick: the best, or one about equal that more use (" .. table.concat(wrong, ", ") .. ")", #wrong == 0)
+  ok("about equal: under 1 healing power, or 5%", P.Even(RV, 10, 9.1) and not P.Even(RV, 10, 8.9) and P.Even(RV, 100, 95.5) and not P.Even(RV, 100, 94))
+
+  -- the crit elixirs: the same crit, their intellect and spirit not counted in a raid
+  local crit = hc.elixirCrit
+  local low, high = math.huge, 0
+  for _, e in ipairs(crit.list) do low, high = math.min(low, e.d), math.max(high, e.d) end
+  near("crit elixirs: all worth the same", low, high, 1e-9)
+  near("... their 2% crit", high, 2 * holy.values.crit, 1e-6)
+  ok("... with the share who had any of them", crit.any and crit.any[2] > 40)
+  -- foods sharing one Well Fed buff: the logs' share only once
+  local seen, twice = {}, 0
+  for _, e in ipairs(hc.food.list) do if e.use then if seen[e.it.aura] then twice = twice + 1 end; seen[e.it.aura] = true end end
+  ok("food: a shared buff's share is shown once", twice == 0 and next(seen) ~= nil)
+  near("a potion: its mana, once", hc.potion.best.d, hc.potion.best.it.potion.mana * holy.raid.mana, 1e-9)
+  local restored = false
+  for _, e in ipairs(hc.potion.list) do if e.it.potion.key == "restoredMana" then restored = true end end
+  ok("... Restored Mana Potion isn't offered (never used in a logged kill)", not restored)
+
+  -- yours: the best or about equal is good, a worse one or none leaves something to gain
+  local none = ench(E, holy, { [9] = 0, [16] = false })
+  near("no enchant on your bracers: all of the best's to gain", none.wrist.gain, none.wrist.best.d, 1e-9)
+  ok("... and no item in a slot is told apart from an item without an enchant", h.wrist.noItem and not none.wrist.noItem)
+  local worn = ench(E, holy, { [9] = h.wrist.best.it.id, [16] = 8217, [8] = 911 })
+  ok("the best on: nothing to gain", worn.wrist.good and worn.wrist.gain == 0 and worn.wrist.cur == worn.wrist.best)
+  local rev
+  for _, e in ipairs(worn.weapon.list) do if e.it.id == 8217 then rev = e end end
+  ok("Revelation on yours: Insight still first", best(worn.weapon) == "Insight" and worn.weapon.cur == rev and not worn.weapon.good)
+  near("... to gain: the difference", worn.weapon.gain, worn.weapon.best.d - rev.d, 1e-9)
+  ok(string.format("... the pick's worth hardly moves with what you wear (%.1f, %.1f without)", worn.weapon.best.d, h.weapon.best.d),
+    math.abs(worn.weapon.best.d - h.weapon.best.d) < 1.5)
+  local unknown = ench(E, holy, { [9] = 999999 })
+  ok("an enchant we don't know: no healing, everything to gain", unknown.wrist.cur.it.unknown and math.abs(unknown.wrist.gain - unknown.wrist.best.d) < 1e-9)
+  ok("the logs' other enchants (Speed) are listed as giving no healing", (function()
+    for _, e in ipairs(worn.feet.list) do if e.plain and e.d == 0 and e.use and e.use[2] > 30 then return worn.feet.best ~= e end end end)())
+  -- a slot where nothing heals (cloak, shoulders): any enchant on it is done, a small one or one we don't know too
+  local cloak = ench(E, holy, { [15] = 903, [3] = 999999 })
+  ok("a lesser resistance on your cloak: done, nothing to gain", best(cloak.back) == "Greater Resistance" and cloak.back.good and cloak.back.gain == 0)
+  ok("... an unknown one on your shoulders too", cloak.shoulder.good and cloak.shoulder.gain == 0)
+  ok("... none on them: not done", not ench(E, holy, { [15] = 0 }).back.good)
+  local flask = hc.flask.best.it
+  local on = cons(E, holy, { { id = flask.aura } }, hc.oil.best.it.aura)
+  ok("your flask and oil are seen on you", on.flask.good and on.oil.good and not on.food.good)
+
+  -- a lower level only sees what it can use
+  local young = state(E, { twinDisciplines = 5, meditation = 3 }, 120, 120, 0.05)
+  young.st.level = 40
+  local over = {}
+  for _, row in pairs(cons(E, young)) do for _, e in ipairs(row.list) do
+    if (e.it.lvl or (e.it.potion and e.it.potion.lvl) or 1) > 40 then over[#over + 1] = e.it.name end
+  end end
+  ok("level 40: nothing above your level (" .. table.concat(over, ", ") .. ")", #over == 0)
 end
 
 print(string.format("\n%d passed, %d failed", passes, fails))

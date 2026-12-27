@@ -9,7 +9,8 @@
                    (ADDON_ACTION_BLOCKED on Search(), 20 Nov 2026).
        button      UIPanelButtonTemplate (Defaults, bottom left, as in the game's options)
      Tabs: Stats (what each stat is worth to your spec in raids, from Models/RaidValues.lua, and
-     the settings your spell numbers use; key "settings"), Math (Your spells, then the sheet),
+     the settings your spell numbers use; key "settings"), Enchants & consumables (what to use in raids:
+     UseTab.lua; key "use"), Math (Your spells, then the sheet),
      Options (tooltips, action bars). Nothing to choose for gear: it comes from raid logs and
      your talents.
      Profiles: a dropdown at the top right, on both tabs (ProfileControls).
@@ -49,6 +50,7 @@ local WIDTH = RIGHT + COL_W + MARGIN
 local MATH_WIDTH = 880
 local HEIGHT = 560
 local SETTINGS_HEIGHT = 324       -- the Stats tab: your spec, the two tables, the line under them
+local USE_HEIGHT = 426            -- the Enchants & consumables tab: its two tables, the lines under them
 local OPTIONS_HEIGHT = 370        -- the Options tab: tooltips, items, minimap, action bars, Defaults
 local TOP, ROW_H = -66, 28
 
@@ -204,15 +206,15 @@ local function Cell(parent, x, y, w, justify, font)
   return fs
 end
 
-local TABS = { { key = "settings", text = "Stats" }, { key = "math", text = "Math" },
+local TABS = { { key = "settings", text = "Stats" }, { key = "use", text = "Enchants & consumables" }, { key = "math", text = "Math" },
                { key = "options", text = "Options" } }
 
 function O.ShowTab(key)
-  if key == "consumables" or key == "enchants" then key = "options" end   -- tabs that are gone (2.12.0)
+  if key == "consumables" or key == "enchants" then key = "use" end   -- the two old tabs (gone in 2.12.0)
   O.tab = key
   if O.frame and O.frame.SetWidth then O.frame:SetWidth(MATH_WIDTH) end   -- every tab as wide
   if O.frame and O.frame.SetHeight then
-    O.frame:SetHeight(key == "settings" and SETTINGS_HEIGHT or key == "options" and OPTIONS_HEIGHT or HEIGHT)
+    O.frame:SetHeight(key == "settings" and SETTINGS_HEIGHT or key == "use" and USE_HEIGHT or key == "options" and OPTIONS_HEIGHT or HEIGHT)
   end
   -- hide every other pane, then show this tab's
   for _, t in ipairs(TABS) do if t.key ~= key then O.panes[t.key]:Hide() end end
@@ -1141,7 +1143,7 @@ local function Build()
   local ui = HolyMathDB.ui
   if ui and ui.point then p:ClearAllPoints(); p:SetPoint(ui.point, UIParent, ui.rel or ui.point, ui.x or 0, ui.y or 0) end
 
-  O.panes = { settings = Pane(p), math = Pane(p), options = Pane(p) }
+  O.panes = { settings = Pane(p), use = Pane(p), math = Pane(p), options = Pane(p) }
   local frame = p
   p = O.panes.settings
 
@@ -1294,6 +1296,7 @@ local function Build()
   ver:SetText(O.VersionText())
   O.version = ver
 
+  O.BuildUse(O.panes.use, { LEFT = LEFT, WIDTH = W, TOP = TOP, try = try, Flat = Flat, Label = Label, Cell = Cell })
   BuildMathPane(O.panes.math)
   Tabs(frame)
   YourValuesLine(frame)
@@ -1356,6 +1359,7 @@ function O.Refresh(force)
   -- the sheet is filled only while you look at it (ShowTab refreshes when you go to it)
   O.mathState = S
   if O.tab == "math" then O.FillMath(S) end
+  if O.tab == "use" then O.FillUse(S) end
   O.FillYourValues()
 end
 
