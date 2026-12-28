@@ -1953,7 +1953,7 @@ do
   local names, values = {}, {}
   for i, c in ipairs(O.weightCells) do names[i], values[i] = bare(c.name), tonumber(bare(c.value)) end
   local v = ns.State().values
-  expect(#names == 6 and names[1] == "Healing power" and values[1] == 1 and names[5] == "Crit" and names[6] == "Haste"
+  expect(#names == 6 and names[1] == "Healing power" and values[1] == 1 and names[5] == "1% crit" and names[6] == "1% haste"
     and math.abs(values[5] - v.crit) < 0.006 and math.abs(values[6] - v.haste) < 0.006,
     "what a point is worth: healing power first (the unit), crit and haste per 1% last (" .. table.concat(names, ", ") .. ")")
   expect(values[2] >= values[3] and values[3] >= values[4] and table.concat(names, " "):find("Intellect")
@@ -1964,11 +1964,15 @@ do
     if (c.note.text or "") ~= "" then notes = notes + 1 end
   end
   expect(green == 1 and notes == 6, "... a note on each row, the best of them green")
-  local logs = {}
-  for i, c in ipairs(O.raidCells) do logs[i] = bare(c.name) .. " = " .. bare(c.value) end
-  for i = 1, #logs do realprint("    " .. names[i] .. " (" .. bare(O.weightCells[i].note) .. ") " .. bare(O.weightCells[i].value) .. "    |    " .. logs[i]) end
-  expect(#logs == 6 and logs[1]:find("= 0.03%d%d$") and logs[2]:find(string.format("= %.2f", ns.State().raid.mp5), 1, true) and logs[6]:find("= 13%%"),
-    "the raid logs' own values beside them")
+  for i, c in ipairs(O.weightCells) do realprint("    " .. names[i] .. "  " .. bare(c.value) .. "  " .. bare(c.note)) end
+  -- intellect and spirit: simple math that adds up to the number beside it
+  for i, c in ipairs(O.weightCells) do
+    if names[i] == "Intellect" or names[i] == "Spirit" then
+      local a, b = bare(c.note):match("^(%d+%.%d%d) from .+ %+ (%d+%.%d%d) from .+$")
+      expect(a and math.abs(a + b - values[i]) < 1e-6, "... " .. names[i] .. " " .. values[i] .. " = " .. bare(c.note))
+    end
+  end
+  expect(not O.raidCells, "one table: the raid logs' own values are on the Math tab")
   expect(bare(O.result):find(string.format("^All in healing power: 1 MP5 on an item is as good as %.2f healing power", v.mp5)), "the line under them names the unit (" .. bare(O.result) .. ")")
   -- no healing per second, playstyle, fight, mana or potions anywhere in the window
   for _, k in ipairs({ "rot", "fight", "active", "tides", "Potions", "insp", "panel:potions" }) do
@@ -2268,6 +2272,7 @@ do
   local vs = ns.State().values
   expect(worthRow.Intellect == string.format("%.2f", vs.int) and worthRow.Spirit == string.format("%.2f", vs.spirit),
     "Math tab's intellect and spirit = the Stats tab's (" .. tostring(worthRow.Intellect) .. ", " .. tostring(worthRow.Spirit) .. ")")
+  expect(worthRow["1 healing a second"] == "6.37", "Math tab: what a proc's healing a second is worth (" .. tostring(worthRow["1 healing a second"]) .. ")")
   expect(not table.concat(mathLines, " "):find("Healing per second"), "... and no healing per second of a fight")
   expect(srcs >= 10, "Math lines know where their numbers come from (shown on hover)")
   expect(O.mathTitles[3].text == "Value" and not O.mathTitles[4] and not O.mathRows[5].cells[4],

@@ -49,7 +49,7 @@ local WIDTH = RIGHT + COL_W + MARGIN
 -- some of its tabs): its formulas need the room.
 local MATH_WIDTH = 880
 local HEIGHT = 560
-local SETTINGS_HEIGHT = 324       -- the Stats tab: your spec, the two tables, the line under them
+local SETTINGS_HEIGHT = 324       -- the Stats tab: your spec, the table, the line under it
 local USE_HEIGHT = 426            -- the Enchants & consumables tab: its two tables, the lines under them
 local OPTIONS_HEIGHT = 370        -- the Options tab: tooltips, items, minimap, action bars, Defaults
 local TOP, ROW_H = -66, 28
@@ -1150,12 +1150,13 @@ local function Build()
   -- The Stats tab: what each stat is worth to you, in the Math tab's look (gold section bands,
   -- striped rows). Only gear: what your spell numbers count with is set on the Math tab.
   --   Holy Priest  from raid logs, with your talents and buffs          [Your spells and overheal]
-  --   +--------------------------------------------+---------------------------------------------+
-  --   | What a point on your gear is worth         | From raid logs: Holy Priest                 |
-  --   | Healing power |                    | 1.00  | 1 mana in your pool               | 0.0426  |
-  --   | MP5           | mana back every 5 s| 1.75  | 1 MP5                             |  1.75   |
-  --   | ...                                        | ...                                         |
-  --   +--------------------------------------------+---------------------------------------------+
+  --   +------------------------------------------------------------------------------------------+
+  --   | What a point on your gear is worth                                                       |
+  --   | Healing power |  1.00 | what the others are counted in                                   |
+  --   | MP5           |  1.45 | mana back every 5 seconds                                        |
+  --   | Intellect     |  0.73 | 0.55 from a bigger mana pool + 0.18 from crit                    |
+  --   | ...                                                                                      |
+  --   +------------------------------------------------------------------------------------------+
   --   All in healing power ...
   local W = MATH_WIDTH - 2 * MARGIN
   local y = TOP
@@ -1185,76 +1186,46 @@ local function Build()
       "It is for raids only: dungeons are not in it."
   end)
 
-  -- a table's pieces on pane tp, its two columns at CX, CW wide: a section's gold band, and
-  -- a row's grid (every other one striped, a line under it, lines between its columns)
-  local CW = math.floor((W - 12) / 2)
-  local CX = { LEFT + 2, LEFT + 2 + CW + 8 }
-  local RH, SH = 22, 22
-  local function band(tp, col, by, title)
-    local t = Flat(tp, "BACKGROUND", 0.55, 0.42, 0.1, 0.30)
-    if t then t:SetPoint("TOPLEFT", tp, "TOPLEFT", CX[col], by); t:SetSize(CW, SH) end
-    local l = Flat(tp, "BORDER", 1, 0.82, 0, 0.25)
-    if l then l:SetPoint("TOPLEFT", tp, "TOPLEFT", CX[col], by - SH + 1); l:SetSize(CW, 1) end
-    Label(tp, title, "GameFontNormal", CX[col] + 6, by - 4)
-    return by - SH
-  end
-  local function grid(tp, col, ry, h, n, cols)
-    if n % 2 == 0 then
-      local st = Flat(tp, "BACKGROUND", 1, 1, 1, 0.04)
-      if st then st:SetPoint("TOPLEFT", tp, "TOPLEFT", CX[col], ry); st:SetSize(CW, h) end
-    end
-    local hl = Flat(tp, "BORDER", 1, 1, 1, 0.09)
-    if hl then hl:SetPoint("TOPLEFT", tp, "TOPLEFT", CX[col], ry - h + 1); hl:SetSize(CW, 1) end
-    for _, cx in ipairs(cols or {}) do
-      local v = Flat(tp, "BORDER", 1, 1, 1, 0.07)
-      if v then v:SetPoint("TOPLEFT", tp, "TOPLEFT", CX[col] + cx, ry); v:SetSize(1, h) end
-    end
-  end
-
-  -- the table: one inset, what a point on your gear is worth on the left, the raid logs' own values on the right
-  local ROWS = 6
-  local TT, TH = y - 30, SH + ROWS * RH
+  -- the table, in one inset: a gold band, then a row for each stat (its name, what one is worth,
+  -- and what that is made of), every other one striped
+  local ROWS, RH = 6, 22
+  local NAME_W, VAL_W = 110, 64
+  local TX, TW = LEFT + 2, W - 4
+  local TT, TH = y - 30, (ROWS + 1) * RH
   local inset = try("Frame", p, "InsetFrameTemplate")
   if inset then inset:SetPoint("TOPLEFT", p, "TOPLEFT", LEFT - 4, TT + 4); inset:SetSize(W + 8, TH + 8) end
-  local NAME_W, VAL_W = 90, 60
-  local ry = band(p, 1, TT, "What a point on your gear is worth")
+  local function bar(layer, x, by, w, h, r, g, b, a)
+    local t = Flat(p, layer, r, g, b, a)
+    if t then t:SetPoint("TOPLEFT", p, "TOPLEFT", x, by); t:SetSize(w, h) end
+  end
+  bar("BACKGROUND", TX, TT, TW, RH, 0.55, 0.42, 0.1, 0.30)
+  bar("BORDER", TX, TT - RH + 1, TW, 1, 1, 0.82, 0, 0.25)
+  Label(p, "What a point on your gear is worth", "GameFontNormal", TX + 6, TT - 4)
   O.weightCells = {}
   for r = 1, ROWS do
-    grid(p, 1, ry, RH, r, { NAME_W, CW - VAL_W })
-    local c = { name = Cell(p, CX[1] + 6, ry - 4, NAME_W - 10, "LEFT", "GameFontHighlightSmall"),
-                note = Cell(p, CX[1] + NAME_W + 6, ry - 4, CW - NAME_W - VAL_W - 12, "LEFT", "GameFontDisableSmall"),
-                value = Cell(p, CX[1] + CW - VAL_W + 6, ry - 4, VAL_W - 12, "RIGHT", "GameFontHighlightSmall") }
+    local ry = TT - r * RH
+    if r % 2 == 0 then bar("BACKGROUND", TX, ry, TW, RH, 1, 1, 1, 0.04) end
+    bar("BORDER", TX, ry - RH + 1, TW, 1, 1, 1, 1, 0.09)
+    bar("BORDER", TX + NAME_W, ry, 1, RH, 1, 1, 1, 0.07)
+    bar("BORDER", TX + NAME_W + VAL_W, ry, 1, RH, 1, 1, 1, 0.07)
+    local c = { name = Cell(p, TX + 6, ry - 4, NAME_W - 10, "LEFT", "GameFontHighlightSmall"),
+                value = Cell(p, TX + NAME_W + 6, ry - 4, VAL_W - 14, "RIGHT", "GameFontHighlightSmall"),
+                note = Cell(p, TX + NAME_W + VAL_W + 10, ry - 4, TW - NAME_W - VAL_W - 16, "LEFT", "GameFontDisableSmall") }
     -- one line each (a note too long is cut, never wrapped into the next row)
-    for _, fs in ipairs({ c.name, c.note, c.value }) do if fs.SetWordWrap then fs:SetWordWrap(false) end end
+    for _, fs in pairs(c) do if fs.SetWordWrap then fs:SetWordWrap(false) end end
     O.weightCells[r] = c
-    ry = ry - RH
   end
   local whit = CreateFrame("Frame", nil, p)
-  whit:SetPoint("TOPLEFT", CX[1], TT)
-  whit:SetSize(CW, TH)
+  whit:SetPoint("TOPLEFT", TX, TT)
+  whit:SetSize(TW, TH)
   whit:EnableMouse(true)
   Tip(whit, "What a point on your gear is worth",
-    "What one of each stat on an item is worth to you, counted in healing power: MP5 1.75 means " ..
-    "1 MP5 is as good as 1.75 healing power.\n\nGear gives crit and haste by the 1%, so those two are per 1%. " ..
+    "What one of each stat on an item is worth to you, counted in healing power: MP5 1.45 means " ..
+    "1 MP5 is as good as 1.45 healing power.\n\nGear gives crit and haste by the 1%, so those two are per 1%. " ..
     "The best of the others is green. Item tooltips add up a whole item for you; the Math tab shows how each value is worked out.\n\n" ..
     "The values change with your talents and buffs, not with your gear.")
-  ry = band(p, 2, TT, "From raid logs")
-  O.raidCells = {}
-  for r = 1, ROWS do
-    grid(p, 2, ry, RH, r, { CW - VAL_W })
-    O.raidCells[r] = { name = Cell(p, CX[2] + 6, ry - 4, CW - VAL_W - 12, "LEFT", "GameFontHighlightSmall"),
-                       value = Cell(p, CX[2] + CW - VAL_W + 6, ry - 4, VAL_W - 12, "RIGHT", "GameFontHighlightSmall") }
-    for _, fs in pairs(O.raidCells[r]) do if fs.SetWordWrap then fs:SetWordWrap(false) end end
-    ry = ry - RH
-  end
-  local shit = CreateFrame("Frame", nil, p)
-  shit:SetPoint("TOPLEFT", CX[2], TT)
-  shit:SetSize(CW, TH)
-  shit:EnableMouse(true)
-  Tip(shit, "From raid logs", "What the healers of your spec got out of each as they really played, in healing power, before your talents: " ..
-    "a point of intellect or spirit on gear gives you some of these. The same for everyone of your spec.")
 
-  -- under the tables: what the worth means
+  -- under the table: what the worth means
   O.result = Label(p, "", "GameFontDisableSmall", LEFT, TT - TH - 10, W)
 
   -- The Options tab: the rest of the settings. Left, tooltips, items (bag arrows) and the
@@ -1265,7 +1236,7 @@ local function Build()
   local op = O.panes.options
 
   -- right: tooltips and the minimap button, then your action bars
-  local RX = CX[2] + 8
+  local RX = LEFT + math.floor((W - 12) / 2) + 18
   y = TOP
   TooltipSettings(op, LEFT, y)
   ItemSettings(op, LEFT, y - 82)
@@ -1313,7 +1284,6 @@ function O.Refresh(force)
   for _, f in ipairs(O.rows) do f() end
   local v = S and S.values
   for _, c in ipairs(O.weightCells) do c.name:SetText(""); c.value:SetText(""); c.note:SetText("") end
-  for _, c in ipairs(O.raidCells) do c.name:SetText(""); c.value:SetText("") end
   if not v then
     O.spec:SetText("")
     local why = not S and "No data yet."
@@ -1330,31 +1300,23 @@ function O.Refresh(force)
     O.spec:SetText(raid.name)
     O.specNote:SetText("from raid logs, with your talents and buffs" ..
       (S.held and "  -  your stats from before (hidden here)" or ""))
-    -- (short enough for one line in the note column)
-    local NOTE = { MP5 = "mana back every 5 seconds", Intellect = "a bigger mana pool, and crit",
-      Spirit = "mana regen, and Spiritual Guidance" }
-    for k, note in pairs(E.STAT_NOTES or {}) do NOTE[k] = note end
+    -- what a worth is made of (nil: of one thing only, so a note says which)
+    local function made(stat) return ns.RaidValues.PartsText(E, S.input, raid, stat) end
+    local NOTE = { MP5 = "mana back every 5 seconds", Intellect = made("int") or "a bigger mana pool",
+      Spirit = made("spirit") or (E.STAT_NOTES or {}).Spirit or "mana regen" }
     local by = { { "MP5", v.mp5 }, { "Intellect", v.int }, { "Spirit", v.spirit } }
     table.sort(by, function(a, b) return a[2] > b[2] end)
     local rows = { { "Healing power", 1, "what the others are counted in" } }
     for _, r in ipairs(by) do rows[#rows + 1] = { r[1], r[2], NOTE[r[1]] } end
-    rows[#rows + 1] = { "Crit", v.crit, "per 1% on gear" }
-    rows[#rows + 1] = { "Haste", v.haste, "per 1% on gear" }
+    rows[#rows + 1] = { "1% crit", v.crit, "more healing for the same mana" }
+    rows[#rows + 1] = { "1% haste", v.haste, "faster casts" }
     for i, c in ipairs(O.weightCells) do
       c.name:SetText(rows[i][1])
       c.note:SetText(rows[i][3])
       c.value:SetText(string.format(i == 2 and "|cff40ff40%.2f|r" or "%.2f", rows[i][2]))
     end
-    local logs = { { "1 mana in your pool", "%.4f", raid.mana }, { "1 MP5, or 1 regen while casting", "%.2f", raid.mp5 },
-      { "1% crit", "%.1f", raid.crit }, { "1% haste", "%.1f", raid.haste },
-      { "1 healing a second from a proc or trinket", "%.2f", 1 / raid.hps },
-      { "Time out of the five-second rule", "%d%%", raid.rested * 100 + 0.5 } }
-    for i, c in ipairs(O.raidCells) do
-      c.name:SetText(logs[i][1])
-      c.value:SetText(string.format(logs[i][2], logs[i][3]))
-    end
-    O.result:SetText(string.format("All in healing power: 1 %s on an item is as good as %.2f healing power. Hover a table for more; " ..
-      "the Math tab shows the sums.", by[1][1], by[1][2]))
+    O.result:SetText(string.format("All in healing power: 1 %s on an item is as good as %.2f healing power. " ..
+      "The Math tab shows the full sums.", by[1][1], by[1][2]))
   end
   -- the sheet is filled only while you look at it (ShowTab refreshes when you go to it)
   O.mathState = S

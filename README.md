@@ -33,7 +33,7 @@ Click the minimap button (or type `/hm`) to open the window. Right-click the but
 | `/hm minimap` | hide or show the minimap button |
 | `/hm reset` | undo every value you typed on the Math tab |
 
-**Stats tab:** your spec, what each stat on gear is worth to you, the raid logs' own values it comes from. It is only about gear: what your spell numbers count with (overheal per spell, Prayer of Mending bounces, people reached by group heals; for a paladin the share of heals on their Oath of Light target and how many people Light's Vigil reaches) is set on the Math tab.
+**Stats tab:** your spec, what each stat on gear is worth to you, and what that is made of (intellect: mana and crit). It is only about gear: what your spell numbers count with (overheal per spell, Prayer of Mending bounces, people reached by group heals; for a paladin the share of heals on their Oath of Light target and how many people Light's Vigil reaches) is set on the Math tab.
 
 **Enchants & consumables tab:** one pick a slot and one a kind of consumable, best by worth (the more used one when two are about equal), with a tick when you have it on. Hover a row for its worth and the alternatives.
 

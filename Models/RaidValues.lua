@@ -121,6 +121,38 @@ function RV.Values(E, input, raid)
   return out
 end
 
+-- What a point of intellect or spirit on gear is worth, by what it gives you: { { worth, what } },
+-- adding up to RV.Values' number.
+function RV.Parts(E, input, raid, stat)
+  local d = E.StatDelta(input, stat) or {}
+  local function part(only) return RV.Final(raid, only) end
+  if stat == "int" then
+    return { { part({ manaPool = d.manaPool }), "a bigger mana pool" }, { part({ crit = d.crit }), "crit" } }
+  end
+  return { { part({ combatRegen = d.combatRegen, oocRegen = d.oocRegen }), "mana regen" },
+           { part({ healing = d.healing }), "Spiritual Guidance" } }
+end
+
+-- The same in words: "0.55 from a bigger mana pool + 0.18 from crit". What is shown adds up to the
+-- worth as shown (rounded, the hundredth left over goes to the part that lost the most). nil when it
+-- is all from one thing.
+function RV.PartsText(E, input, raid, stat)
+  local list, sum = {}, 0
+  for _, p in ipairs(RV.Parts(E, input, raid, stat)) do
+    sum = sum + p[1]
+    if p[1] >= 0.005 then list[#list + 1] = { p[1], p[2], math.floor(p[1] * 100) } end
+  end
+  if #list < 2 then return nil end
+  local left = math.floor(sum * 100 + 0.5)
+  for _, p in ipairs(list) do left = left - p[3] end
+  table.sort(list, function(a, b) return a[1] * 100 - a[3] > b[1] * 100 - b[3] end)
+  for i = 1, math.min(left, #list) do list[i][3] = list[i][3] + 1 end
+  table.sort(list, function(a, b) return a[1] > b[1] end)
+  local out = {}
+  for i, p in ipairs(list) do out[i] = string.format("%.2f from %s", p[3] / 100, p[2]) end
+  return table.concat(out, " + ")
+end
+
 -- Gear stats { healing, int, spirit, mp5, crit (%), haste (%), mana } in healing power.
 function RV.Worth(values, diff)
   local sum = 0
@@ -147,6 +179,7 @@ function RV.MathRows(rows, E, S)
   add("1 MP5", "or 1 mana every 5 s from any regen", string.format("%.2f", raid.mp5), "logs")
   add("1% crit", "", num(raid.crit, 1), "logs")
   add("1% haste", "", num(raid.haste, 1), "logs")
+  add("1 healing a second", "from a proc or trinket, averaged over the fight", string.format("%.2f", 1 / raid.hps), "logs")
   local int, spi = E.StatDelta(S.input, "int"), E.StatDelta(S.input, "spirit")
   add("Healing power", "what the others are counted in", "1.00")
   add("Intellect", string.format("%s intellect: %s mana x %s + %s%% crit x %s", num(int.int, 2), num(int.manaPool, 1),

@@ -1,5 +1,10 @@
 # Holy Math
 
+## 2.14.1
+
+- **A simpler Stats tab.** One table: what a point of each stat on your gear is worth. Intellect and Spirit show what their number is made of, for example "0.55 from a bigger mana pool + 0.18 from crit". No stat values changed.
+- **The raid logs' own values** are on the Math tab only, under "What a stat is worth". What 1 healing a second from a proc or trinket is worth is there now too.
+
 ## 2.14.0
 
 - **A new tab: Enchants & consumables.** What to put on each piece of gear and what to use in a raid, one pick a row, for your spec: Holy Priest, Discipline Priest or Holy Paladin. Each row shows only what to get and whether you have it: a tick, the healing power you'd gain, or that it's in your bags. Hover a row for what it's worth and what to take instead; shift-click links the item.

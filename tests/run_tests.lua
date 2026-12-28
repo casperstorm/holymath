@@ -2578,6 +2578,18 @@ do
     near(c[1] .. ": intellect = its mana + its crit", v.int, int.manaPool * raid.mana + 100 * int.crit * raid.crit, 1e-9)
     local reg = (spi.combatRegen or 0) + raid.rested * ((spi.oocRegen or 0) - (spi.combatRegen or 0))
     near(c[1] .. ": spirit = its healing + its regen", v.spirit, (spi.healing or 0) + reg * raid.mp5, 1e-9)
+    -- the Stats tab's simple math: the parts add up to the worth, as shown too
+    for _, stat in ipairs({ "int", "spirit" }) do
+      local sum = 0
+      for _, p in ipairs(RV.Parts(M, i2, raid, stat)) do sum = sum + p[1] end
+      near(c[1] .. ": " .. stat .. "'s parts add up", sum, v[stat], 1e-9)
+      local text = RV.PartsText(M, i2, raid, stat)
+      if M == P and stat == "spirit" then ok("Paladin: spirit is mana regen only, no sum", text == nil)
+      else
+        local x, y = (text or ""):match("^(%d+%.%d%d) from .+ %+ (%d+%.%d%d) from .+$")
+        near(c[1] .. ": ... and as shown (" .. tostring(text) .. ")", x and x + y, tonumber(string.format("%.2f", v[stat])), 1e-6)
+      end
+    end
     -- twice as much of a stat is worth twice as much; two items' worth adds up
     near(c[1] .. ": a plain sum", RV.Worth(v, { int = 10, healing = 20, crit = 1 }), 10 * v.int + 20 + v.crit, 1e-9)
     ok(c[1] .. ": nothing worth less than 0", v.int > 0 and v.spirit > 0 and v.crit > 0 and v.haste > 0)
